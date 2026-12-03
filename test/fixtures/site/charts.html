@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><title>Charts</title></head>
+<body><main><h1>Charts drawn three ways</h1>
+<p>A canvas chart, an unlabelled SVG chart and a labelled SVG icon, to check which ones the browser screenshots for OCR.</p>
+<canvas id="c" width="400" height="300"></canvas>
+<svg width="400" height="200" viewBox="0 0 400 200"><rect x="10" y="50" width="60" height="150" fill="teal"/><rect x="90" y="100" width="60" height="100" fill="teal"/><text x="10" y="40">Week 1</text></svg>
+<svg role="img" aria-label="Strong decrease" width="400" height="200" viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>
+<script>
+const ctx = document.getElementById('c').getContext('2d')
+ctx.fillStyle = 'navy'; ctx.fillRect(20, 100, 80, 200); ctx.fillRect(140, 50, 80, 250)
+</script>
+</main></body></html>

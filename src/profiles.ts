@@ -1,0 +1,55 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { homedir, platform } from 'node:os'
+import { join } from 'node:path'
+
+/** Inside a profile: the origins `trawl login` opened with it. */
+const SITES_FILE = 'trawl.json'
+
+export function profilesDir(): string {
+  if (process.env.TRAWL_PROFILES_DIR) return process.env.TRAWL_PROFILES_DIR
+  return platform() === 'darwin'
+    ? join(homedir(), 'Library', 'Application Support', 'trawl', 'profiles')
+    : join(process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), 'trawl', 'profiles')
+}
+
+export function profileDir(name: string): string {
+  if (!/^[\w.-]+$/.test(name))
+    throw new Error(`Profile names use letters, digits, dot, dash: ${name}`)
+  return join(profilesDir(), name)
+}
+
+/** The origins `trawl login` signed in to with this profile; none when it recorded none. */
+export async function profileSites(name: string): Promise<string[]> {
+  const text = await readFile(join(profileDir(name), SITES_FILE), 'utf8').catch(() => null)
+  if (text === null) return []
+  try {
+    const sites: unknown = JSON.parse(text).sites
+    return Array.isArray(sites)
+      ? sites.filter((site): site is string => typeof site === 'string')
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** Adds the origin of `url` to the profile's sites. */
+export async function recordSite(name: string, url: string): Promise<void> {
+  const dir = profileDir(name)
+  const origin = new URL(url).origin
+  const sites = await profileSites(name)
+  if (sites.includes(origin)) return
+  await mkdir(dir, { recursive: true })
+  const body = `${JSON.stringify({ sites: [...sites, origin] }, null, 2)}\n`
+  await writeFile(join(dir, SITES_FILE), body)
+}
+
+/** Why the profile may not render these start pages, or null when each is on one of its sites. */
+export async function profileRefusal(name: string, seeds: string[]): Promise<string | null> {
+  const sites = await profileSites(name)
+  const outside = [...new Set(seeds.map((seed) => new URL(seed).origin))].filter(
+    (origin) => !sites.includes(origin),
+  )
+  if (outside.length === 0) return null
+  const known = sites.length > 0 ? sites.join(', ') : 'no sites yet'
+  return `Profile "${name}" is signed in to ${known}, not ${outside.join(', ')}. Add a site with trawl login <url> --profile ${name}, or pass --profile-any-site.`
+}

@@ -1,0 +1,4 @@
+node_modules/
+coverage/
+trawl-out/
+dist/

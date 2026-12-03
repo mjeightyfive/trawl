@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 320" width="900" height="320" role="img" aria-labelledby="title desc">
+  <title id="title">How a trawl crawl runs</title>
+  <desc id="desc">Start pages go into a frontier that applies depth, scope, skip patterns and limits. Every request passes robots.txt, per-host politeness, the private-address guard and the disk cache, follows redirects hop by hop, and goes over HTTP or through Chrome. A bot challenge or a wait over two minutes stops that host for the run. Each page is extracted into text, Markdown, tables, links and images; links in scope go back to the frontier, and everything is written to the output folder. With --ocr, the text in images is read afterwards into ocr.jsonl.</desc>
+  <style>
+    :root { --fg: #1f2328; --muted: #59636e; --box: #f6f8fa; --line: #d1d9e0; --accent: #0969da; --warn: #bc4c00; --warn-box: #fff1e5; }
+    @media (prefers-color-scheme: dark) {
+      :root { --fg: #f0f6fc; --muted: #9198a1; --box: #151b23; --line: #3d444d; --accent: #4493f8; --warn: #f0883e; --warn-box: #2b1a0e; }
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--fg); }
+    .title { font-size: 15px; font-weight: 600; }
+    .item { font-size: 12px; fill: var(--muted); }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; fill: var(--muted); }
+    .label { font-size: 12px; fill: var(--accent); }
+    .warn-label { font-size: 12px; fill: var(--warn); }
+    .box { fill: var(--box); stroke: var(--line); stroke-width: 1.5; }
+    .warn-box { fill: var(--warn-box); stroke: var(--warn); stroke-width: 1.5; }
+    .flow { stroke: var(--accent); stroke-width: 2; fill: none; }
+    .stop { stroke: var(--warn); stroke-width: 2; fill: none; stroke-dasharray: 5 4; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" style="fill: var(--accent)" />
+    </marker>
+    <marker id="arrow-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" style="fill: var(--warn)" />
+    </marker>
+  </defs>
+
+  <!-- links in scope loop back from Extract to Frontier -->
+  <path class="flow" d="M664 52 V22 H252 V48" marker-end="url(#arrow)" />
+  <text class="label" x="458" y="16" text-anchor="middle">links in scope, one level deeper</text>
+
+  <!-- Start pages -->
+  <rect class="box" x="16" y="52" width="130" height="150" rx="8" />
+  <text class="title" x="30" y="78">Start pages</text>
+  <text class="item" x="30" y="102">URLs you give</text>
+  <text class="item" x="30" y="122">or saved HTML,</text>
+  <text class="code" x="30" y="140">trawl extract</text>
+
+  <path class="flow" d="M146 127 H168" marker-end="url(#arrow)" />
+
+  <!-- Frontier -->
+  <rect class="box" x="172" y="52" width="160" height="150" rx="8" />
+  <text class="title" x="186" y="78">Frontier</text>
+  <text class="code" x="186" y="102">--level</text>
+  <text class="code" x="186" y="122">--scope --skip</text>
+  <text class="code" x="186" y="142">--max-pages</text>
+  <text class="code" x="186" y="162">--max-files</text>
+  <text class="code" x="186" y="182">--max-bytes</text>
+
+  <path class="flow" d="M332 127 H354" marker-end="url(#arrow)" />
+
+  <!-- Fetcher -->
+  <rect class="box" x="358" y="52" width="210" height="150" rx="8" />
+  <text class="title" x="372" y="78">Every request</text>
+  <text class="item" x="372" y="102">robots.txt, asked again each run</text>
+  <text class="item" x="372" y="120">a gap and a cap per host</text>
+  <text class="item" x="372" y="138">no private addresses</text>
+  <text class="item" x="372" y="156">disk cache</text>
+  <text class="item" x="372" y="174">redirects checked hop by hop</text>
+  <text class="item" x="372" y="192">Chrome, or HTTP with --http</text>
+
+  <path class="flow" d="M568 127 H590" marker-end="url(#arrow)" />
+
+  <!-- Extract -->
+  <rect class="box" x="594" y="52" width="140" height="150" rx="8" />
+  <text class="title" x="608" y="78">Extract</text>
+  <text class="item" x="608" y="102">text, Markdown</text>
+  <text class="item" x="608" y="122">tables</text>
+  <text class="item" x="608" y="142">links</text>
+  <text class="item" x="608" y="162">images, context</text>
+  <text class="item" x="608" y="182">JSON-LD, meta</text>
+
+  <path class="flow" d="M734 127 H756" marker-end="url(#arrow)" />
+
+  <!-- Output -->
+  <rect class="box" x="760" y="52" width="124" height="150" rx="8" />
+  <text class="title" x="774" y="78">Output</text>
+  <text class="code" x="774" y="102">pages/*.md</text>
+  <text class="code" x="774" y="122">pages.jsonl</text>
+  <text class="code" x="774" y="142">tables/*.csv</text>
+  <text class="code" x="774" y="162">images/ files/</text>
+  <text class="code" x="774" y="182">run.json</text>
+
+  <!-- Host stopped -->
+  <path class="stop" d="M463 202 V240" marker-end="url(#arrow-warn)" />
+  <text class="warn-label" x="472" y="226">bot check, or a wait over 2 min</text>
+  <rect class="warn-box" x="358" y="244" width="210" height="62" rx="8" />
+  <text class="title" x="372" y="268">Host stopped for the run</text>
+  <text class="item" x="372" y="290">no retry; listed in run.json</text>
+
+  <!-- OCR -->
+  <path class="flow" d="M822 202 V240" marker-end="url(#arrow)" />
+  <text class="code" x="760" y="226">--ocr</text>
+  <rect class="box" x="700" y="244" width="184" height="62" rx="8" />
+  <text class="title" x="714" y="268">Text in images</text>
+  <text class="code" x="714" y="290">ocr.jsonl</text>
+</svg>

@@ -1,0 +1,139 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`extractDocument > reads tables, headings and JSON-LD from the whole page 1`] = `
+[
+  {
+    "caption": "",
+    "header": [
+      "Health Outcome",
+      "Grade",
+      "Effect",
+    ],
+    "headings": [
+      "Ashwagandha",
+      "Stress",
+    ],
+    "index": 0,
+    "rows": [
+      [
+        "Cortisol",
+        "A",
+        "Strong decrease",
+      ],
+      [
+        "Stress Signs and Symptoms",
+        "C",
+        "Notable decrease",
+      ],
+    ],
+  },
+  {
+    "caption": "",
+    "header": [
+      "Health Outcome",
+      "Grade",
+      "Effect",
+    ],
+    "headings": [
+      "Ashwagandha",
+      "Sleep",
+    ],
+    "index": 1,
+    "rows": [
+      [
+        "Sleep Quality",
+        "B",
+        "Slight increase",
+      ],
+    ],
+  },
+  {
+    "caption": "",
+    "header": [
+      "Agent",
+      "Level of evidence",
+    ],
+    "headings": [
+      "Ashwagandha",
+      "Safety",
+    ],
+    "index": 2,
+    "rows": [
+      [
+        "Sedatives",
+        "Possible",
+      ],
+      [
+        "Sedatives",
+        "Likely",
+      ],
+    ],
+  },
+]
+`;
+
+exports[`extractDocument > turns the evidence page into Markdown with the icon values inline 1`] = `
+"Ashwagandha is a herb used in Ayurveda. The tables below grade the evidence for each outcome, drawing the effect as an icon.
+
+## Stress
+
+| Health Outcome | Grade | Effect |
+| --- | --- | --- |
+| Cortisol | A | Strong decrease |
+| Stress Signs and Symptoms | C | Notable decrease |
+
+## Sleep
+
+| Health Outcome | Grade | Effect |
+| --- | --- | --- |
+| Sleep Quality | B | Slight increase |
+
+## Safety
+
+<table><tbody><tr><th>Agent</th><th>Level of evidence</th></tr><tr><td rowspan="2">Sedatives</td><td>Possible</td></tr><tr><td>Likely</td></tr></tbody></table>
+
+More detail on how the grades are assigned, and on the studies behind each one."
+`;
+
+exports[`trawl extract > writes the same outputs as a crawl from a saved page 1`] = `
+"page,heading,caption,Health Outcome,Grade,Effect
+https://evidence.example/supplements/ashwagandha,Ashwagandha > Stress,,Cortisol,A,Strong decrease
+https://evidence.example/supplements/ashwagandha,Ashwagandha > Stress,,Stress Signs and Symptoms,C,Notable decrease
+https://evidence.example/supplements/ashwagandha,Ashwagandha > Sleep,,Sleep Quality,B,Slight increase
+"
+`;
+
+exports[`trawl extract > writes the same outputs as a crawl from a saved page 2`] = `
+"---
+url: "https://evidence.example/supplements/ashwagandha"
+title: "Ashwagandha"
+author: "A. Researcher"
+published: "2026-07-30"
+lang: "en"
+depth: 0
+via: "file"
+fetched_at: "…"
+---
+
+Ashwagandha is a herb used in Ayurveda. The tables below grade the evidence for each outcome, drawing the effect as an icon.
+
+## Stress
+
+| Health Outcome | Grade | Effect |
+| --- | --- | --- |
+| Cortisol | A | Strong decrease |
+| Stress Signs and Symptoms | C | Notable decrease |
+
+## Sleep
+
+| Health Outcome | Grade | Effect |
+| --- | --- | --- |
+| Sleep Quality | B | Slight increase |
+
+## Safety
+
+<table><tbody><tr><th>Agent</th><th>Level of evidence</th></tr><tr><td rowspan="2">Sedatives</td><td>Possible</td></tr><tr><td>Likely</td></tr></tbody></table>
+
+More detail on how the grades are assigned, and on the studies behind each one.
+"
+`;

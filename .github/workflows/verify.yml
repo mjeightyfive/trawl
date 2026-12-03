@@ -1,0 +1,42 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      TRAWL_REQUIRE: chrome,vision,tesseract,pdftotext
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: brew install poppler tesseract
+      - run: pnpm verify:ci
+
+  verify-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TRAWL_REQUIRE: chrome,tesseract,pdftotext
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
+      - run: google-chrome --version
+      - run: pnpm verify:ci
+      - run: node scripts/check-pack.ts
