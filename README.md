@@ -277,8 +277,9 @@ series.
 - **Apple Vision** is used on a Mac. Its helper compiles once from `src/ocr/vision-ocr.swift`
   with the Xcode command line tools, into `~/Library/Caches/trawl/bin`.
 - **tesseract** is the fallback, or `--engine tesseract`; `--lang eng+fin` picks its languages
-  (`eng` by default). `--engine vision` uses Vision alone, and the default, `auto`, falls back
-  to tesseract when Vision cannot run.
+  (`eng` by default). It reads in sparse-text mode, which finds short labels scattered across
+  an image, such as a chart's values. `--engine vision` uses Vision alone, and the default,
+  `auto`, falls back to tesseract when Vision cannot run.
 - `--limit <n>` reads at most that many images in one run; a later run reads the rest.
 - Results are cached by image, so nothing is read twice. Text a thumbnail draws a few pixels
   high is beyond any OCR; trawl takes the largest size the page offers in `srcset`.

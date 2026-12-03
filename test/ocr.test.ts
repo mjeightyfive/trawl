@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import {
+  ENGINE_VERSION,
   findEngine,
   NO_ENGINE,
   type OcrResult,
@@ -209,7 +210,7 @@ describe.skipIf(!vision)('runOcr with a stand-in Vision helper', () => {
       sha: 'aaaaaaaaaaaa',
       file: 'images/aaaaaaaaaaaa.png',
       engine: 'vision',
-      version: 1,
+      version: ENGINE_VERSION,
       error: 'vision helper exited with 1',
     }
     await writeFile(join(dir, 'ocr.jsonl'), `${JSON.stringify(failed)}\n`)

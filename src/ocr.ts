@@ -28,7 +28,7 @@ export interface OcrResult {
 }
 
 /** Bump when the helper or the parsing changes, so cached results are not reused across them. */
-const ENGINE_VERSION = 1
+export const ENGINE_VERSION = 2
 const SUPPORTED = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff', '.bmp'])
 const MIN_WIDTH = 48
 const MIN_HEIGHT = 16
@@ -207,11 +207,18 @@ export function parseTesseractTsv(tsv: string): OcrResult {
   return result(width, height, out)
 }
 
+/**
+ * Reads each image with sparse-text layout (`--psm 12`): a web image is mostly short labels
+ * scattered across a picture, such as a chart's values. The default page layout keeps or drops
+ * a short label beside a bar depending on the tesseract release; sparse layout reads it on each.
+ * It also detects orientation when tesseract's `osd` data is installed, and warns without it.
+ */
 async function ocrWithTesseract(paths: string[], lang: string): Promise<OcrRead> {
   const out: OcrRead = new Map()
   for (const path of paths) {
     try {
-      const { stdout } = await run('tesseract', [path, 'stdout', '-l', lang, 'tsv'], {
+      const args = [path, 'stdout', '-l', lang, '--psm', '12', 'tsv']
+      const { stdout } = await run('tesseract', args, {
         maxBuffer: 16 * 1024 * 1024,
         timeout: 120_000,
       })
