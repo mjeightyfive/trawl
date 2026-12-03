@@ -226,6 +226,99 @@ trawl never calls a paid service. Everything runs on this machine: HTTP, your in
 Chrome, Apple Vision or tesseract. The one way paid access enters is yours: a signed-in profile
 for a site you already subscribe to.
 
+## With an AI agent
+
+trawl saves an AI coding agent's tokens when the agent needs many pages from one site, or exact
+text, tables and figures. The agent runs trawl once, then searches the output folder with `grep`
+and `jq` and reads only the lines that match. For one question about one page, the agent's own
+web fetch tool costs less. Tokens are the units a model's usage is counted in.
+
+### What does an agent's own fetch tool do?
+
+It reads one page and gives the agent a short answer, not the page. Claude Code's
+[WebFetch](https://code.claude.com/docs/en/tools-reference) is one example. It reads the first
+100,000 characters of the page, and a separate model call reads them against the agent's
+question and returns only its answer. It keeps a page for 15 minutes. Its web search tool
+returns titles and URLs, and the agent then fetches the pages it picks.
+
+### When does trawl cost fewer tokens?
+
+trawl costs fewer tokens when the agent searches its files instead of reading them in full. In
+a crawl of the [Claude Code docs](https://code.claude.com/docs/en/overview) with
+`--level 1 --scope path --exclude files,data,images,media`, trawl 0.1.0 saved 52 pages in
+116 seconds:
+
+| Output | Characters |
+|---|---|
+| Markdown for all 52 pages | 3,854,727 |
+| The longest page apart from the changelog, `hooks.md` | 293,226 |
+| `grep -rl PreToolUse pages`: the 12 pages that name the `PreToolUse` hook event | 334 |
+| `jq -r '[.wordCount, .url] \| @tsv' pages.jsonl`: every page and its length | 2,625 |
+| `grep -rn PreToolUse pages`: every matching line | 43,048 |
+
+In trawl's Markdown, eight of the 52 pages are longer than 100,000 characters, so a fetch tool that stops there
+sees part of each. A search that names files costs a few hundred characters, and a list of every
+page a few thousand. An unfocused search over the whole crawl can still cost tens of thousands, and an
+agent that reads every file in full spends more than a fetch would.
+
+| Job | Better tool |
+|---|---|
+| Finding which pages exist | the agent's web search |
+| One question about one page | the agent's web fetch |
+| A docs section, a site, or many pages from one site | trawl |
+| Tables, figures, data files and PDFs | trawl: tables become CSV, a PDF's text sits beside it |
+| Pages behind your own sign-in | trawl with `--profile` |
+| Text in charts and images | trawl with `--ocr` |
+| Material you come back to in later sessions | trawl: the output folder stays on disk |
+
+A good order is to find the site with the agent's search, crawl the part you need with trawl,
+and answer questions with `grep` and `jq` over the output.
+
+### When is trawl the best choice?
+
+trawl is the best choice when one crawl replaces several fetches, or when a fetch would see
+only part of the answer. That covers a question that spans several pages of one site, a page
+longer than the 100,000 characters a fetch reads, an answer inside a table, chart, PDF or data
+file, pages behind your sign-in, and material you will need again. For one question about one
+short page, the agent's own fetch tool costs less.
+
+An agent reaches for its own fetch tool unless the request names trawl. So name it in the
+request, with the part of the site to crawl and how to read the output:
+
+```text
+Crawl https://example.com/docs/ with trawl --level 1 --scope path --exclude files,data,images,media,
+with --out in your scratch folder. Answer from the output with grep -rl, then a focused grep,
+and jq over pages.jsonl and run.json. Do not read every file in full.
+```
+
+### How does trawl compare with similar tools?
+
+trawl does a crawl, the extraction and a record of the run in one local command. The tools
+nearest to it each cover part of that or run as a service:
+
+| Tool | What it is |
+|---|---|
+| [Firecrawl](https://github.com/firecrawl/firecrawl) | A hosted service that turns pages and whole sites into Markdown, with a free tier and paid plans. Its server is open source under AGPL-3.0, so you can host it yourself. |
+| [Jina Reader](https://github.com/jina-ai/reader) | A hosted service: put `r.jina.ai/` in front of a URL to get that page as Markdown. Use is rate-limited, with more for an API key. |
+| [Crawl4AI](https://github.com/unclecode/crawl4ai) | An open-source Python library under Apache-2.0, with a `crwl` command. It renders pages in a browser through Playwright and writes Markdown. |
+| [trafilatura](https://github.com/adbar/trafilatura) | A Python library that extracts a page's main text. It finds pages through sitemaps and feeds. |
+| [HTTrack](https://www.httrack.com/) | A site copier: it saves a site's HTML, images and other files to a folder. |
+| [Scrapy](https://scrapy.org/) | A Python framework for crawlers, where you write a spider for each site. |
+
+Choose trawl when you want these together:
+
+- **Several outputs at once**: Markdown per page, one JSON line per page, tables merged into CSV
+  with the source page on each row, PDF text, and images.
+- **A record you can check**: `run.json` lists what was fetched, skipped or blocked, and why.
+- **Polite defaults**: robots.txt, per-host delays, a stop at bot checks, and a guard that keeps
+  a public crawl off your own network.
+- **Your machine only**: nothing goes through a paid service.
+- **Harder pages**: signed-in profiles bound to their site, text read from charts, and content
+  in collapsed sections opened before the text is taken.
+
+trawl does not search, and it does not answer questions. It writes files for you or an agent to
+work through.
+
 ## Signed-in pages
 
 ```bash
@@ -331,4 +424,4 @@ does. `pnpm verify:ci` is the same gate without rewriting files.
 
 ## Licence
 
-trawl is released under the MIT licence. Copyright (c) 2026 Marcin Juszczyk.
+trawl is released under the MIT licence. Copyright (c) 2026 Marcin.
