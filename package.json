@@ -4,7 +4,7 @@
   "description": "Crawl a site to a set depth and keep its text and data: Markdown, JSONL, tables as CSV, images.",
   "type": "module",
   "license": "MIT",
-  "author": "Marcin Juszczyk",
+  "author": "Marcin",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mjeightyfive/trawl.git"
