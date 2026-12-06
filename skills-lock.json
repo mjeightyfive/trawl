@@ -1,0 +1,61 @@
+{
+  "skills": {
+    "correct": {
+      "commit": "6fd91f59a0ec83e69ef1f4cfd6364ef0d9763375",
+      "computedHash": "eff004cd1e0c42d4b478750fffdc92c56037d2b8b7e4a7a8a53a2c8f16d5a5af",
+      "skillPath": "skills/correct/SKILL.md",
+      "source": "mjeightyfive/skills",
+      "sourceType": "github"
+    },
+    "drive": {
+      "commit": "0a4520f5cedd3ebe1d6ca52073a93267756dfd20",
+      "computedHash": "6f9629bce67610e17e9d51e01e4d92761b2a1018ed1f768c2df3e31602637e36",
+      "skillPath": "skills/drive/SKILL.md",
+      "source": "mjeightyfive/skills",
+      "sourceType": "github"
+    },
+    "explore": {
+      "commit": "5dae573582fa841878467d438f7af3ef013a2bf3",
+      "computedHash": "515213460172622fe33a28e3e18c805d5f962d220a2f172ce78ce361d3826587",
+      "skillPath": "skills/explore/SKILL.md",
+      "source": "mjeightyfive/skills",
+      "sourceType": "github"
+    },
+    "improve": {
+      "commit": "0a4520f5cedd3ebe1d6ca52073a93267756dfd20",
+      "computedHash": "5393fbc08709810b6ffb225f8cd43b9e9dd84e5ee2a24f57c0086d2ef73149e2",
+      "skillPath": "skills/improve/SKILL.md",
+      "source": "mjeightyfive/skills",
+      "sourceType": "github"
+    },
+    "karpathy-guidelines": {
+      "commit": "2c606141936f1eeef17fa3043a72095b4765b9c2",
+      "computedHash": "e64131803b0a34b8c39afc11338a74f8305cf8f69f750620bdf6cb38f6865c52",
+      "skillPath": "skills/karpathy-guidelines/SKILL.md",
+      "source": "multica-ai/andrej-karpathy-skills",
+      "sourceType": "github"
+    },
+    "plain-english": {
+      "commit": "5dae573582fa841878467d438f7af3ef013a2bf3",
+      "computedHash": "6c5cc8dd0ce46aa735bae7328728ebf8750eed28842bfac9b35c4bb5f857d32c",
+      "skillPath": "skills/plain-english/SKILL.md",
+      "source": "mjeightyfive/skills",
+      "sourceType": "github"
+    },
+    "scope": {
+      "commit": "625174511a9d7499a950764a1afd83a778741c1b",
+      "computedHash": "ac7c84577aaeabdf82e47c0f6d5e06e38d75cc35670263ef787ba274ec67539f",
+      "skillPath": "skills/scope/SKILL.md",
+      "source": "mjeightyfive/skills",
+      "sourceType": "github"
+    },
+    "writing-guidelines": {
+      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+      "computedHash": "fe1390adbe2f7ba68d5fb85d3b14a1d55e71ce04cff5c175245c550d1c3a6f7e",
+      "skillPath": "skills/writing-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
