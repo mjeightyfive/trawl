@@ -46,7 +46,12 @@
       "!**/trawl-out",
       "!**/dist",
       "!test/fixtures",
-      "!**/__snapshots__"
+      "!**/__snapshots__",
+      "!.agents",
+      "!.claude",
+      "!.cursor",
+      "!.grok",
+      "!skills-lock.json"
     ]
   }
 }

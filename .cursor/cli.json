@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [],
+    "deny": [
+      "Shell(git add)",
+      "Shell(git commit)",
+      "Shell(git push)",
+      "Shell(git reset)",
+      "Shell(git restore)",
+      "Shell(git checkout)",
+      "Shell(git switch)",
+      "Shell(git stash)",
+      "Shell(git rebase)",
+      "Shell(git merge)",
+      "Shell(git cherry-pick)",
+      "Shell(git tag)",
+      "Shell(git rm)",
+      "Shell(npm publish)",
+      "Shell(pnpm publish)",
+      "Shell(gh)"
+    ]
+  }
+}
