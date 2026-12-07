@@ -7,8 +7,7 @@
 //   node skim.mjs --flags <file.md|file.mdx>...   the flags only
 //
 // Exits 1 when anything is flagged, so it can run as a check.
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const MAX_WORDS = 25;
@@ -249,6 +248,7 @@ function main(argv) {
   return flagged ? 1 : 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const entry = process.argv[1];
+if (entry && existsSync(entry) && realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url))) {
   process.exitCode = main(process.argv.slice(2));
 }
