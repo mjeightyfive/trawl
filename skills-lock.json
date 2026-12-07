@@ -8,8 +8,8 @@
       "sourceType": "github"
     },
     "drive": {
-      "commit": "0a4520f5cedd3ebe1d6ca52073a93267756dfd20",
-      "computedHash": "6f9629bce67610e17e9d51e01e4d92761b2a1018ed1f768c2df3e31602637e36",
+      "commit": "13e352449c578e0dbc770e33e9caaaae1c7fad32",
+      "computedHash": "3fff27bd64de7b442cae6e9d8625f30aef03498016e91ce08b2e68942e736b22",
       "skillPath": "skills/drive/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
@@ -36,8 +36,8 @@
       "sourceType": "github"
     },
     "plain-english": {
-      "commit": "5dae573582fa841878467d438f7af3ef013a2bf3",
-      "computedHash": "6c5cc8dd0ce46aa735bae7328728ebf8750eed28842bfac9b35c4bb5f857d32c",
+      "commit": "13e352449c578e0dbc770e33e9caaaae1c7fad32",
+      "computedHash": "b45c268dd289fd83f6d11b6e6d0dcb095bb6922ee7a4db6f658aab4c1bae8a66",
       "skillPath": "skills/plain-english/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"

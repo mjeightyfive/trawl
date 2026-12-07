@@ -14,5 +14,6 @@ Local changes:
 - The author field moves out of the frontmatter; the licence notice above carries it.
 - Renamed `drive`, short to type. The skill it generates keeps the name `verify-<app>`.
 - Fixing a failing journey stops after three rounds, as the Verifying policy says.
+- The runner is named by this skill's folder, not by `.agents/skills/drive/`, so the skill also works when it comes from the Claude Code plugin.
 - The gate runs through `scripts/run-log.mjs`, which prints one line and keeps the full output in a log. A failed drive step prints those log paths and the last 20 lines of each. The proposed gate sets each tool to print only its failures.
 - A failed run prints the last 20 lines, or `--lines <n>`. The runner refuses git and gh apart from `gh run view <number> --log-failed`, because a tool's deny rules cannot see a command it wraps. It names a log from the command, it prunes only finished logs of that name, and a stop signal ends the whole process group.

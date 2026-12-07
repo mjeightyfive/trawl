@@ -15,7 +15,8 @@ read English as a second language, so the words are common ones and every senten
 1. The repository's `docs/writing.md`, when it has one.
 2. This skill.
 3. `writing-guidelines`, which fetches Vercel's rules. They hold wherever this skill says
-   nothing.
+   nothing. Where it is not installed, such as with the Claude Code plugin alone, this skill's
+   rules apply on their own.
 
 This skill overrides Vercel's rules in two places:
 
@@ -102,12 +103,13 @@ The same term, explained:
 
 ## Review
 
-1. Run `node .agents/skills/plain-english/scripts/skim.mjs <file>...` and read only its output.
+1. Run `node "<this skill's folder>/scripts/skim.mjs" <file>...` and read only its output.
    Write one sentence on what the piece covers, and check that each first sentence answers its
    heading. When either fails, rewrite the heading or the first sentence.
 2. Fix what skim flags: first sentences and summary sentences over 25 words, and words from
    its list of regional words. It exits 1 while anything is flagged. `--flags` prints only the flags, for many
    files at once.
-3. Run `writing-guidelines` with the repository's `docs/writing.md` on top.
+3. When `writing-guidelines` is in the session's list of skills, run it with the repository's
+   `docs/writing.md` on top. When it is not, skip this step and say so in the report.
 4. Report each finding as `file:line - issue -> fix`, grouped by file, and "pass" for a clean
    file.
