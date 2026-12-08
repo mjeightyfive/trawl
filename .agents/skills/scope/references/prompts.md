@@ -9,7 +9,7 @@ work, in the order to run them.
   % of that tool's window on my plan there, and its run time in hours and
   minutes.
 - Open each prompt with its tier and the model and effort to use in each tool I
-  work with, taken from the effort table in PROPOSING WORK, or from the calibration
+  work with, taken from the effort table in `estimates.md`, or from the calibration
   file for a tool the table lacks. Then this line: "If you can launch a
   subagent with an explicit model and effort, run the work below in one set to
   those; otherwise state the model and effort you are running at before you
