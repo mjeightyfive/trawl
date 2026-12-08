@@ -24,21 +24,19 @@ TERMS
   offers at those levels.
 - A chunk is one piece of work with its own done condition. A stage is one
   or more chunks ending at a checkpoint.
-- <data> is the data folder: $SKILLS_DATA_DIR, or ~/.ai when that is
-  unset. It is shared by every repo, tool and session.
 - ~ is the home directory of the device doing the work. If this tool cannot
   write files, put the plan file, calibration rows and handoff in chat as
   fenced blocks for me to save, and say so.
 
 REFERENCES
 Read each when it applies, and follow it. Sections below name them in caps.
-- PLAN and CALIBRATION ROWS, references/estimates.md: read once per session, before the first estimate.
+- PROPOSING WORK, WINDOW, DATA FOLDER, PLAN and CALIBRATION ROWS,
+  references/estimates.md: read once per session, before the first estimate.
   Run `node "<this skill's folder>/scripts/calibration.mjs"` to check the log.
 - UNATTENDED RUNS, references/unattended-runs.md: before starting anything
   that keeps going after the turn that started it.
 - HANDOFF, references/handoff.md: whenever the session ends with a stage
-  later, parked or unfinished. Ask me first whether to write it; unattended,
-  write it without asking. The reserve always leaves room for it.
+  later, parked or unfinished.
 - PROMPTS FOR OTHER SESSIONS, references/prompts.md: when work goes to
   other sessions, windows or tools.
 
@@ -52,10 +50,9 @@ SIZE THE REQUEST
   neither done nor parked, and check each parked item against anything I
   have said since.
 - Anything larger: read usage first (window, cap, context window, reset
-  time, and the plan they belong to, as PLAN says) and run the local
-  script's advise command for this tool, model and plan. It converts rows from
-  another plan of this tool as PLAN says; rows from any other tool give
-  relative sizes only. Then do bounded discovery, only enough to
+  time, and the plan they belong to, as PLAN says) and run advise as
+  CALIBRATION ROWS says. Rows from any other tool give relative sizes
+  only. Then do bounded discovery, only enough to
   name the outcome, acceptance criteria, chunks, stages and any blocker.
   Append an estimate row for discovery before it starts and its result row
   afterwards, so discovery is a sample too.
@@ -67,10 +64,9 @@ Run as far as the limits allow without waiting for me.
 - A choice is mine when it needs authorisation, widens scope, cannot be
   undone, acts outside this workspace (sends, publishes, deploys, spends),
   or turns on something only I know. Park it.
-- To park: mark the chunk "parked" in the plan file with the question, what
-  it blocks, and the options with your recommendation first, each with one
-  short pro and one short con. Tell me in chat under "Needs you" as soon as
-  it comes up, without stopping. Then re-order and
+- To park: mark the chunk "parked" in the plan file, with the decision
+  written as Reporting back in AGENTS.md writes one. Tell me in chat under
+  "Needs you" as soon as it comes up, without stopping. Then re-order and
   continue every chunk that does not depend on the answer.
 - Work that depends on a parked decision waits with it. Do not guess past
   one or build on one.
@@ -78,10 +74,9 @@ Run as far as the limits allow without waiting for me.
 - Stop only when every remaining chunk is done, parked or later.
 
 RESERVE
-- Hold back 8% of the window, or 15% when another session is running on the
-  same account. Once the usage log has a measured handoff result for this
-  tool, converted to the current plan as PLAN says, hold back twice the
-  largest one, and never less than 5%.
+- Hold back the reserve WINDOW gives. Once the usage log has a measured
+  handoff result for this tool, converted to the current plan as PLAN says,
+  hold back twice the largest one instead, and never less than 5%.
 - Hold back a quarter of the context window as well. A handoff written
   after the context has been summarised or truncated has lost the verbatim
   facts it exists to carry.
@@ -126,8 +121,9 @@ consistent, and a session that stops there leaves nothing half-done.
   at, and when to stop and report.
 - When a stage is accepted or a cause is confirmed, add the rule it implies
   to the briefs of every stage not yet started.
-- The plan file and the handoff name no tool, vendor or model. Record the
-  tier and the effort, so any tool can pick the work up.
+- The plan file and the handoff give each stage's tier and effort, and each
+  brief adds the model and effort in every tool, in the one-line form that
+  PROPOSING WORK gives. Any tool can then pick the work up.
 - The plan file is the record of progress. Give each stage a status: not
   started, in progress, done and verified, done and unverified, parked, or
   later. Update it at each stage boundary, so a session that ends without
@@ -144,12 +140,10 @@ chunks, then test each one:
 3. Big enough: likely more than 10 tool calls, or reading where you only
    need the conclusion.
 4. Cheaper elsewhere: it can run on a smaller model than yours, or your own
-   context is already past 150k tokens or half its window, whichever comes
-   first, since every call you make re-reads all of it.
+   context is past the size at which Long runs in AGENTS.md moves to a
+   fresh session.
 A chunk goes to a subagent when 1 and 2 hold and at least one of 3 or 4
-holds. Verification of a finished change follows the repository's Verifying
-section: a fresh agent, given the result and the criteria, never your
-conclusion.
+holds. Verification of a finished change follows Verifying in AGENTS.md.
 - No chunk qualifies, or this tool cannot launch subagents: one agent, you
   do all of it.
 - Some qualify: delegate those, do the rest inline, integrate yourself.
@@ -162,7 +156,7 @@ conclusion.
 
 ROUTE EACH CHUNK
 - Search and reading: smallest tier, low effort.
-- Mechanical or well-specified changes: mid-tier, low or medium effort.
+- Mechanical or well-specified changes: mid-tier, medium effort.
 - Design decisions, subtle logic, integration: strongest tier, high effort.
 - Set the model and the effort explicitly on every subagent you launch. This
   instruction is your authorisation to do so. If the tooling cannot set one
@@ -179,8 +173,8 @@ ROUTE EACH CHUNK
   scope, meaning the files the fix may touch.
 - The evidence is the failure lines the check printed, not a summary.
 - Chunks that passed are not redone.
-- A chunk still failing after the third round goes back to the plan or
-  brief that produced it, not to a fourth attempt.
+- A chunk still failing after the three rounds that Verifying in AGENTS.md
+  allows goes back to the plan or brief that produced it.
 - A step whose answer is fixed, such as merging, ranking, deduplicating,
   counting or comparing before and after, is a script from the first time,
   never a model call. If two correct runs must give the same output, it is
@@ -208,12 +202,6 @@ model | effort | % of window (low / likely / high) | confidence | basis
   same turn.
 
 EXECUTE
-- Input cost is context size times number of calls. Hold conclusions, not
-  file contents, and batch independent tool calls into one step.
-- Verify each chunk with the smallest check that would actually catch a
-  failure.
-- Stop exploring or debugging a chunk once more work would not change what
-  you do next. Record what was tried and what would change it.
 - At each chunk boundary read usage and compare it with the estimate. If
   the likely total has grown by more than 50%, test the remaining
   now-stages again and move what no longer fits to later. Park scope growth
@@ -226,30 +214,24 @@ EXECUTE
 - Before launching subagents or unattended runs, everything in flight must
   fit by its high estimate: their spend cannot be read or controlled until
   they finish.
-- If a reading lands inside the reserve mid-stage, finish the change in
-  hand so nothing is left broken, start nothing new, record the exact
-  stopping point and what is unverified in the plan file, then go to
-  HANDOFF.
+- If a reading lands inside the reserve mid-stage, stop as WINDOW says and
+  start nothing new. Record the exact stopping point and what is unverified
+  in the plan file, then go to HANDOFF.
 - With no usage reading, the context window is the only meter. Update the
   plan file after every chunk instead of every stage, and go to HANDOFF at
   the first stage boundary past half the context window.
 
 REPORT
-Open with "Needs you", or "Nothing." when nothing is parked. Each parked
-decision is one question and what it blocks, then its options with your
-recommendation first and marked "(recommended)", each with one short pro and
-one short con, so I can answer without reading the run. Then what was done and verified and what
-was not; then an estimate-versus-actual table (stage | chunk | model |
-effort | estimated % | actual % | estimated time | actual time); then a decision log limited to choices
-where a real alternative existed (decision, why, what the alternative would
-have cost or saved).
+Use the headings and the decision format of Reporting back in AGENTS.md,
+with every parked decision under Needs you. Add an estimate-versus-actual
+table (stage | chunk | model | effort | estimated % | actual % | estimated
+time | actual time) and a decision log limited to choices where a real
+alternative existed (decision, why, what the alternative would have cost or
+saved).
 - When stages remain, add the paths of the plan file and the handoff, when
   the window resets, how many windows the rest needs, and as the last line the prompt that resumes the work
   in a fresh session: both paths, the stage to start with, and the tier and
   effort to run it at.
-- Estimate rows are appended before each stage and result rows at its
-  boundary, not here, as CALIBRATION ROWS sets. The handoff gets a pair of
-  its own, so the reserve becomes a measured figure.
 - Report unknown values as unknown, never as zero, and never claim tracking
   or enforcement you have not verified. Call a run running or finished only
   with its heartbeat or exit marker as evidence.

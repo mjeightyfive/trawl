@@ -8,8 +8,8 @@
       "sourceType": "github"
     },
     "drive": {
-      "commit": "13e352449c578e0dbc770e33e9caaaae1c7fad32",
-      "computedHash": "3fff27bd64de7b442cae6e9d8625f30aef03498016e91ce08b2e68942e736b22",
+      "commit": "23a91380de0861391ef82e3d6a9c1c880d26808a",
+      "computedHash": "31957636cd7f2b0bad6a5171794a49da1947e1521ff9f7ebf49a87bcad41509b",
       "skillPath": "skills/drive/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
@@ -22,8 +22,8 @@
       "sourceType": "github"
     },
     "improve": {
-      "commit": "0a4520f5cedd3ebe1d6ca52073a93267756dfd20",
-      "computedHash": "5393fbc08709810b6ffb225f8cd43b9e9dd84e5ee2a24f57c0086d2ef73149e2",
+      "commit": "23a91380de0861391ef82e3d6a9c1c880d26808a",
+      "computedHash": "923373f384964a78da649d7a5785fb7b7dc3eb49a1c1de537d20f97fa7a49d26",
       "skillPath": "skills/improve/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
@@ -36,24 +36,17 @@
       "sourceType": "github"
     },
     "plain-english": {
-      "commit": "c2ff967a8db5bd8caa434e60ffe8ee60c142e052",
-      "computedHash": "265de9b03dbd95a0bf3875bb65df779fb87c23859bffe65f976b206820a2cb51",
+      "commit": "23a91380de0861391ef82e3d6a9c1c880d26808a",
+      "computedHash": "63990353c140061ff22c427e32ed44c0dcd89e557d48638e64fd3258b27d5254",
       "skillPath": "skills/plain-english/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
     },
     "scope": {
-      "commit": "625174511a9d7499a950764a1afd83a778741c1b",
-      "computedHash": "ac7c84577aaeabdf82e47c0f6d5e06e38d75cc35670263ef787ba274ec67539f",
+      "commit": "23a91380de0861391ef82e3d6a9c1c880d26808a",
+      "computedHash": "b2944bccbaaa5942ad3a330c83fc98a288c2d717adec55c462160b37ead128f5",
       "skillPath": "skills/scope/SKILL.md",
       "source": "mjeightyfive/skills",
-      "sourceType": "github"
-    },
-    "writing-guidelines": {
-      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
-      "computedHash": "fe1390adbe2f7ba68d5fb85d3b14a1d55e71ce04cff5c175245c550d1c3a6f7e",
-      "skillPath": "skills/writing-guidelines/SKILL.md",
-      "source": "vercel-labs/agent-skills",
       "sourceType": "github"
     }
   },

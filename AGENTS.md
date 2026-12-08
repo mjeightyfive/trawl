@@ -52,69 +52,22 @@ Every path ends at the gate, and at the app driver when the change shows in the 
 
 <!-- skills:policy:task-size:end -->
 
-<!-- skills:policy:proposing-work:begin hash="86dc38bbd8ec8309" -->
+<!-- skills:policy:proposing-work:begin hash="fc3c2d7ab47599ef" -->
 
 ## Proposing work
 
-Name the model and the effort level in every tool, not just the one you are in, with an estimate, at these points:
-
-- at the start of a chat, before the first task of more than a few steps;
-- when the scope changes enough to move the estimate: the high estimate moves by a third or more, or the work no longer fits the window;
-- when what is left of the window reaches the handoff reserve;
-- when work moves to another session or tool, or another tool or model is recommended because a usage limit is near;
-- when the author asks for an estimate or a plan, and in every plan file's Status.
-
-Elsewhere, a recommendation names only its tier: Deep, Standard or Mechanical.
-
-More than one task means one row per task:
-
-| # | Step | Tier | Claude Code | Cursor | Codex | Estimate |
-|---|---|---|---|---|---|---|
-
-The estimate is one column: the share of the usage window on the author's plan the step will
-take, low / likely / high, from the usage log (`usage-calibration.jsonl` in the data folder)
-where rows for this tool, model and plan exist, and marked "guess" where none do. The plan is
-the one `subscriptions.json` in the data folder names for this tool. When it names none, ask
-once, offering Max 5x as the default, and save the answer there; where nobody can be asked,
-use Max 5x and say so. A plan the tool reports differently gets one line, never a second
-column, and the plan in `subscriptions.json` stands. Every estimate also gives a rough agent run time in hours and minutes. A set of steps adds where the
-window stands now and when it resets, how many windows the set needs and which steps fit in
-this one, and the run time of the whole set.
-
-The data folder (`$SKILLS_DATA_DIR`, or `~/.ai`) holds only the usage log, `subscriptions.json` and `skills-consumers`. Use the tool's scratchpad or `$TMPDIR/<task>/` for working files. Delete them when done. Keep lasting results in project files.
-
-A single task carries the same information on one line — `<!-- skills:models:proposing-line:begin -->Deep — Opus 5.5 High · Cursor: Opus 5.5 High · GPT-5.6 Sol High · Grok 4.7 High · Codex: gpt-6.2-astra High<!-- skills:models:proposing-line:end -->`, followed by its estimate. A step that needs no model, such as running a gate or a commit, is listed as "no model".
-
-<!-- skills:models:effort-table:begin -->
-| Tier | Work | Claude Code | Cursor | Codex |
-|---|---|---|---|---|
-| Deep | Architecture, multi-file refactor, repo audits, debugging that resists a first guess | Opus 5.5 High | Opus 5.5 High · GPT-5.6 Sol High · Grok 4.7 High | gpt-6.2-astra High |
-| Standard | Feature work against a clear spec, a contained fix, a review | Opus 5.5 Medium | Opus 5.5 Medium · GPT-5.6 Sol Medium · Grok 4.7 Medium | gpt-6.2-sol Medium |
-| Mechanical | Renames, file moves, config edits, executing an already-written plan | Opus 5.5 Low · Haiku 5.5 | Grok 4.7 Fast · Opus 5.5 Low · GPT-5.6 Sol Low | gpt-6.2-sol Low |
-<!-- skills:models:effort-table:end -->
-
-Enforcement does not travel: outside Claude Code there is no `permissions.deny`, only Cursor's
-allowlist Run Mode, Codex's sandbox mode and the prose above, so say so when a step runs near git.
-
-A handed-off prompt is the same in every tool but for the model, the effort and the enforcement, and names its finish line and when to stop and report.
+Before a task of more than a few steps, propose its tier, the model and effort in every tool, and an estimate. Propose again when the estimate or the tool changes, and in every plan file's Status.
+The tiers are Deep, Standard and Mechanical. The rules, the effort table and the formats are in `.agents/skills/scope/references/estimates.md`; read it before the first estimate.
 
 <!-- skills:policy:proposing-work:end -->
 
-<!-- skills:policy:long-runs:begin hash="42bedee5a13f9f20" -->
+<!-- skills:policy:long-runs:begin hash="c2bcb5dd519d5a8f" -->
 
 ## Long runs
 
-Keep going until the named finish line. Stop only when blocked, at a stop the author, a plan, or a skill has named, or when more exploring or debugging would not change what happens next. Then say what was tried and what would change it. Run read-only commands, git and gh included, without asking. Print destructive steps. Print a command that writes to a remote or a service with one line on what it does, and run it only on the author's yes. Keep the task list in a file in the repo so a later session can resume it.
+Keep going until the named finish line. Stop only when blocked, at a stop the author, a plan, or a skill has named, or when more exploring or debugging would not change what happens next. Then say what was tried and what would change it. Run read-only commands, git and gh included, without asking. Print destructive steps. Print a command that writes to a remote or a service with one line on what it does, and run it only on the author's yes. Keep the task list in a file in the repo so a later session can resume it. Put working files in the tool's scratchpad or `$TMPDIR/<task>/`, delete them when done, and keep lasting results in project files.
 
-Watch the window. Before a job of more than a few steps, compare its high estimate with what
-is left of the current usage window minus a reserve for a handoff: 8 % of the window, or 15 %
-when another session shares the account. When it will not fit, say so before starting, in one
-line: what fits now, what spills into the next window, and when this one resets. Then start on
-what fits. Read usage, or the context size where the tool reports none, before a stage, before launching
-agents and near the reserve. When the remainder reaches the reserve, finish the change in
-hand so nothing is left broken, stop, and ask whether to write a handoff: where the work
-stands, what is verified and what is next, in the plan file, for a fresh session. Unattended,
-write it without asking.
+Watch the usage window. Before a job of more than a few steps, check that its high estimate fits what is left of the window minus a handoff reserve. The window rules are in `.agents/skills/scope/references/estimates.md`.
 
 Keep contexts small. A long context is re-read on every call, so every call costs more as it grows. Past about 150k tokens, or half the context window, write the state into the plan file and continue in a fresh session. Fan reading and searching out to fresh agents in parallel; keep decisions, and edits to shared files, in one place, one at a time.
 
@@ -160,7 +113,7 @@ A check counts only if it could have failed. Spend tokens on checks that print a
 
 <!-- skills:policy:verifying:end -->
 
-<!-- skills:policy:writing:begin hash="55fed4ce972a1234" -->
+<!-- skills:policy:writing:begin hash="c0fcfa0312454ea2" -->
 
 ## Writing
 
@@ -175,11 +128,11 @@ is about. Many readers read English as a second language.
 - Use common words and full sentences of about 20 words. No idioms, no regional words, and
   imperatives only for steps.
 - This covers replies, reports, plans, commit messages and docs. Pages and notes follow
-  `plain-english`, which layers on `writing-guidelines`.
+  `plain-english`.
 
 <!-- skills:policy:writing:end -->
 
-<!-- skills:policy:reporting-back:begin hash="98dc2b7a0b4cbea7" -->
+<!-- skills:policy:reporting-back:begin hash="6735c6fa3463e3f1" -->
 
 ## Reporting back
 
@@ -212,6 +165,7 @@ git switch -c <branch>
 cd <repo> &&
 <gate> &&
 git add <explicit paths> &&
+if command -v gitleaks >/dev/null; then gitleaks git --pre-commit --redact --staged --verbose; fi &&
 git commit -m "$(cat <<'EOF'
 <message>
 EOF
@@ -289,15 +243,11 @@ Profile `cli`. Generated from the skills manifest — edit there, not here.
 ### Who owns what
 
 - **motion and animation** — Motion skills. The motion skills own motion.
-- **repo-wide audit producing plan files** — mine (patched). mine/improve is explicit-invoke only and covers the whole repo.
 - **coding behaviour** — Coding guidelines. karpathy/karpathy-guidelines governs how a change is made: assumptions, size, what it may touch, how it is verified. Where the guidelines say stop and ask, Long runs still holds: ask before the first edit, and mid-run stop only for a question the code cannot answer.
-- **turning repeated corrections into checks** — mine (patched). A correction that comes twice is turned into a check in the same session, as the Verifying section says. mine/correct is the explicit-invoke sweep across the repository: it fixes each repeated mistake at the highest level that works (architecture, then types, then a lint whose error names the fix, then a test) and writes prose last. karpathy/karpathy-guidelines still governs how each change is made.
-- **proving behaviour in the running app** — mine (patched). mine/drive is explicit-invoke only. It proposes the verification toolset, local versus CI, for the author to choose, then generates a project-local verify-<app> skill with a feature map; once one exists, it is where the Verifying section's evidence comes from.
-- **staging a task under usage limits** — mine (patched). mine/scope is explicit-invoke only: it stages, budgets and routes a task when asked by name, and never fires on its own. mine/explore is explicit-invoke too: it settles a choice between approaches by building each in a throwaway local clone and measuring it. Coding behaviour inside each chunk stays with karpathy/karpathy-guidelines.
-- **prose style** — mine (patched). mine/plain-english sets how prose a person reads is written: openings that name the problem, headings that are the reader's questions, every new term explained in everyday words, and the skim check. It fires on its own, because drafting happens inside other tasks. vercel/writing-guidelines keeps the base rules and the review format and holds wherever plain-english says nothing; a repository's docs/writing.md outranks both.
+- **prose style** — mine (patched). mine/plain-english sets how prose a person reads is written: openings that name the problem, headings that are the reader's questions, every new term explained in everyday words, and the skim check. It fires on its own, because drafting happens inside other tasks. Its review fetches Vercel's writing rules, which hold wherever plain-english says nothing; a repository's docs/writing.md outranks both.
 
 Skills left out on purpose, with the reason for each: run `skills-setup list`.
 
-8 skills installed. Run `skills-setup list` to see them.
+7 skills installed. Run `skills-setup list` to see them.
 
 <!-- skills:end -->

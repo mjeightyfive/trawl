@@ -33,6 +33,7 @@ File naming: `plans/NNN-short-slug.md`, numbered in recommended execution order.
 
 - **Priority**: P1 | P2 | P3
 - **Effort**: S | M | L
+- **Tier and model**: Deep | Standard | Mechanical, then the model and effort in every tool, in the one-line form from `.agents/skills/scope/references/estimates.md`
 - **Estimate**: % of the executor tool's usage window, low / likely / high, with the plan it assumes (`4 / 7 / 12 on Max 5x`) and a rough agent run time (`40 min to 1 h 20 min`), from the usage log (`usage-calibration.jsonl` in the data folder: `$SKILLS_DATA_DIR`, or `~/.ai`) rows for the executor's tier and plan, or "guess"
 - **Risk**: LOW | MED | HIGH
 - **Depends on**: plans/NNN-*.md (reads <what>), or "none"

@@ -1,6 +1,6 @@
-// Checks, extends and reads back the usage log (<data>/usage-calibration.jsonl) in the
-// CALIBRATION ROWS format of skills/scope/references/estimates.md. Appending a row is
-// the only write: nothing here rewrites or reorders the log.
+// Checks, extends and reads back the usage log (<data>/usage-calibration.jsonl). HELP below
+// documents every command and every key a row can carry. Appending a row is the only write:
+// nothing here rewrites or reorders the log.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -45,7 +45,7 @@ const SAVINGS_CHOICES = {
   outcome: ['pass', 'fail', 'interrupted', 'unresolved'],
 };
 const STUDY_KEYS = ['study', 'pair', 'arm'];
-const SAVINGS_KEYS = [...SAVINGS_TEXT, ...SAVINGS_COUNTS, ...Object.keys(SAVINGS_CHOICES), ...STUDY_KEYS];
+export const SAVINGS_KEYS = [...SAVINGS_TEXT, ...SAVINGS_COUNTS, ...Object.keys(SAVINGS_CHOICES), ...STUDY_KEYS];
 
 function savingsProblems(savings) {
   if (!savings || typeof savings !== 'object' || Array.isArray(savings)) return ['savings must be an object'];
@@ -570,6 +570,183 @@ function calibrationAdvise(file, { tool, model, plan }) {
   console.log(adviseTime(result, { tool, model }));
 }
 
+// The examples are printed flush left with no blank line inside, so each pastes whole.
+// The tests run both examples from this text.
+const HELP = `Usage (each command accepts --file <path>):
+  calibration [--file <path>]
+  calibration add estimate|result --json '<row>' [--file <path>]
+  calibration advise --tool <t> --model <m> --plan <p> [--file <path>]
+  calibration savings [--file <path>]
+
+The usage log is <data>/usage-calibration.jsonl, where <data> is $SKILLS_DATA_DIR, or ~/.ai
+when that is unset or empty. It holds one JSON object per line and is shared by every
+repository, tool and session. Every command takes --file <path> to use another log.
+
+COMMANDS
+  calibration
+      Check the whole log. It prints a summary line, every bad row with its line number,
+      and the ratio of actual to likely estimate for each tool, model and plan with three
+      samples in ratios. A bad row makes it exit non-zero. An estimate older than seven
+      days that no result covers is reported without failing.
+  calibration add estimate --json '<row>'
+  calibration add result --json '<row>'
+      Check one row against the whole log and append it. It fills in kind and date, and
+      the id of an estimate, and prints the id. A refused row leaves the log unchanged.
+  calibration advise --tool <tool> --model <model> --plan <plan>
+      Print one line for usage and one for run time, such as "scale estimates by 0.74
+      (5 samples, Max 5x, measured)" or "too few samples (2 of 3): estimate as a guess and
+      say so in basis". Usage converts between plans with published multiples of Pro
+      (Pro 1, Max 5x 5, Max 20x 20) and is then marked scaled. Run time does not depend
+      on the plan.
+  calibration savings
+      Report whole-task results and matched studies, as WHOLE TASKS below says. Read-only.
+
+ESTIMATE ROW, appended before a stage starts
+  calibration add estimate --json '{"repo": "skills", "task": "calibration learning",
+    "stage": "step 2: add and pair", "tool": "<tool>", "model": "<model>",
+    "effort": "medium", "limit": "5h window", "plan": "<plan>", "est_pct": [2, 4, 7],
+    "est_min": [20, 35, 60], "basis": "guess", "note": ""}'
+  repo, task, stage, tool, model, effort, limit, plan and basis are non-empty text.
+  est_pct is the share of the window in percent, and est_min the agent run time in
+  minutes, each [low, likely, high] in that order. note is optional text. There is no
+  "unknown": a stage without an estimate gets no estimate row, and its sample is lost.
+
+RESULT ROW, appended at the stage boundary
+  calibration add result --json '{"covers": ["skills-20261202-calibration-learning-1"],
+    "tool": "<tool>", "plan": "<plan>", "limit": "5h window", "window_pct_before": 19,
+    "window_pct_after": 23, "cap_pct_before": 41, "cap_pct_after": 42,
+    "duration_min": 38, "shared_account": false, "note": ""}'
+  covers names one or more estimate ids already in the log. Stages that ran in parallel,
+  or were not re-read in between, get one result covering all of them: their likely
+  estimates are summed against one measured change. The id defaults to the first id in
+  covers. tool, plan and limit are non-empty text, the same as in the estimates covered.
+  window_pct_before, window_pct_after, cap_pct_before and cap_pct_after are readings
+  from 0 to 100. duration_min is wall-clock minutes from the stage start to its
+  boundary. A reading that was not taken is "unknown", never 0 and never left out.
+  shared_account is true when another session ran on the account during the stage. The
+  row stays valid but out of the ratios.
+  savings is optional and marks a whole task, as WHOLE TASKS below says. note holds
+  anything else, such as what distorted a reading.
+  Never write actual_pct. The check computes the actual as window_pct_after minus
+  window_pct_before. A change of 0 is below the reading's resolution and stays out of the
+  ratios. After below before means the window reset mid-stage, and is not a sample.
+
+LEGACY ROWS
+  Rows with no kind are legacy: est_pct_5h, actual_pct_5h, weekly_pct_*, or the older
+  single row with actual_pct. They are counted and never fail the check, but they are not
+  samples. Read them for relative sizes only.
+
+WHOLE TASKS
+  Record one estimate before work starts and one result when the final acceptance
+  decision is made. The readings cover the full task, including startup, any reviews and
+  corrections. The savings object marks the result as a whole task and requires exactly
+  one estimate id in covers. Keep stage readings for forecasting and leave savings out of
+  those rows. The keys of savings:
+  task_class      a stable name chosen before work begins, such as "parser defects"
+  task_size       tiny, small, feature or multi-session, chosen before work begins
+  tier            the tier used: Mechanical, Standard, Deep, mixed or unknown
+  rework_rounds   correction rounds after the first submitted answer: 0 if the first
+                  answer passed, "unknown" if the count is unavailable
+  outcome         the final outcome: pass, fail, interrupted or unresolved
+  profile         the installed profile, recorded at the start
+  policy_version  a short fingerprint of the named policy sections in the AGENTS.md the
+                  session loaded, recorded at the start, as POLICY VERSION below says
+  fixed_tokens    the startup calculator's repository-owned text count for that
+                  snapshot. The calculator estimates one token per four characters.
+                  Leave out third-party text estimates.
+  study, pair, arm  only in a matched study, all three together, as STUDY below says.
+                  arm is control or candidate.
+  Use "unknown" for fixed_tokens when the snapshot cannot be matched, and for profile or
+  policy_version when unavailable. For a verified minimal control, record "minimal" for
+  both labels and 0 for fixed_tokens.
+
+  A window point is one point on the usage meter: a change from 19% to 23% costs four
+  window points. savings compares each cost with the low and high estimates, including
+  both endpoints. Shared accounts, missing readings, resets and zero changes leave the
+  estimate outcome unknown, and a row can count in more than one exclusion, such as a
+  shared account with a missing reading. The group median uses all eligible readings.
+  The report also lists unsuccessful attempts and their eligible cost, if available.
+
+  Try a whole-task entry on a temporary log. Run this from the setup repository root, or
+  set calibration_script to an installed copy's scripts/calibration.mjs. Both writes and
+  the report use --file to select the trial log. It reports one accepted task, four window
+  points, one correction round and one estimate hit.
+
+(
+  set -e
+  calibration_script=./skills/scope/scripts/calibration.mjs
+  trial_log=$(mktemp "\${TMPDIR:-/tmp}/calibration-savings.XXXXXX")
+  trap 'rm -f "$trial_log"' EXIT
+  estimate_id=$(node "$calibration_script" add estimate --file "$trial_log" --json '{
+    "repo": "sample", "task": "fix a parser", "stage": "whole task",
+    "tool": "local", "model": "standard", "effort": "medium",
+    "plan": "Pro", "limit": "5h window", "est_pct": [2, 3, 4],
+    "est_min": [10, 20, 30], "basis": "guess"
+  }')
+  node "$calibration_script" add result --file "$trial_log" --json '{
+    "covers": ["'"$estimate_id"'"], "tool": "local", "plan": "Pro", "limit": "5h window",
+    "window_pct_before": 19, "window_pct_after": 23,
+    "cap_pct_before": "unknown", "cap_pct_after": "unknown",
+    "duration_min": 22, "shared_account": false,
+    "savings": {
+      "policy_version": "a123", "profile": "core", "fixed_tokens": 4200,
+      "task_class": "parser defects", "task_size": "small", "tier": "Standard",
+      "rework_rounds": 1, "outcome": "pass"
+    }
+  }'
+  node "$calibration_script" savings --file "$trial_log"
+)
+
+POLICY VERSION
+  The policy version is a short fingerprint of the named policy sections. It uses the
+  actual text inside each marker, so a local edit changes it even when the marker still
+  holds the original hash. Fingerprint the policy that ran from the setup repository:
+  point consumer_file at the project file that the session loaded.
+
+consumer_file=/path/to/project/AGENTS.md
+node --input-type=module - "$consumer_file" <<'NODE'
+import { readFileSync } from 'node:fs';
+import { hashBlock, parsePolicySections } from './bin/agents-md.mjs';
+const sections = parsePolicySections(readFileSync(process.argv[2], 'utf8'));
+sections.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const lines = sections.map(({ id, inner }) => \`\${id}=\${hashBlock(inner)}\`);
+console.log(lines.length ? hashBlock(lines.join('\\n')) : 'unknown');
+NODE
+
+STUDY
+  A savings claim requires a matched comparison of 20 tasks, each run once with each
+  policy. Three eligible usage samples can help calibrate a forecast for the same tool,
+  model and plan. Rows without study, pair and arm show observed costs, and a change in
+  task mix or project state can move those costs.
+  1. Choose one repository, task class, size, tool, plan, window type, set of available
+     models and acceptance check. Select 20 different tasks in advance and give each a
+     unique pair id.
+  2. For each task, start both runs from the same files with identical prompts, fresh
+     sessions and the same resource limit. Randomize the order and keep the first
+     solution out of the second run.
+  3. For a whole-set comparison, verify the minimal control has the same project rules,
+     restrictions and acceptance check. Exclude the set's policies, routing and skill
+     descriptions. Check all loaded instructions, including user-level rules. To compare
+     policy updates, use the same installed profile for both versions. Keep the
+     available models the same and record the selected model, effort and tier. If the
+     instructions cannot be isolated or the acceptance checks cannot match, stop the
+     control run and report the evidence as observational or inconclusive.
+  4. Record both runs under one study id and their shared pair id. Set arm to control
+     or candidate. Record failures and interruptions along with any correction or
+     review. A missing partner, contaminated reading or unresolved verdict leaves the
+     comparison inconclusive.
+  5. Run a repeatable acceptance command where possible. For prose, hide the policy
+     version and run the same judge twice. Record disagreements and have a reviewer who
+     cannot see the version resolve them against a written rule. If that fails, record
+     unresolved.
+  6. Run savings after those 20 pairs, or 40 results. For each pair, it subtracts
+     candidate cost from control cost. It reports the median and the sixth and fifteenth
+     sorted differences. Under independent sampling those endpoints give an interval with
+     about 96% coverage for the population median. Four whole-point readings put up to
+     two points of rounding error in a difference. A saving requires all runs to pass and
+     the lower endpoint to exceed +2 points. A cost increase requires all runs to pass
+     and the upper endpoint to be below -2 points. The remaining cases are inconclusive.`;
+
 export function runCalibration(args) {
   const arg = (flag, fallback) => {
     const index = args.indexOf(flag);
@@ -577,11 +754,7 @@ export function runCalibration(args) {
   };
   const [command, kind] = args;
   if (command === '--help' || command === '-h') {
-    console.log(`Usage (each command accepts --file <path>):
-  calibration [--file <path>]
-  calibration add estimate|result --json '<row>' [--file <path>]
-  calibration advise --tool <t> --model <m> --plan <p> [--file <path>]
-  calibration savings [--file <path>]`);
+    console.log(HELP);
     return;
   }
   const file = resolve(arg('--file', defaultLog()));

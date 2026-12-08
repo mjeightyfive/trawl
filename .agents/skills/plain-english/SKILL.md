@@ -1,6 +1,6 @@
 ---
 name: plain-english
-description: "Write and review prose a person reads, so they can glance at each heading and the sentence under it and know what it is about: pages, notes, docs, READMEs, plans, commit messages, replies and reports. Openings name the problem, headings are the reader's questions, and every new term is explained in everyday words. Layers on writing-guidelines. Use when drafting or reviewing a page, note, doc, README, plan or commit message, or for /plain-english. The Writing policy in AGENTS.md covers replies."
+description: "Write and review prose a person reads, so they can glance at each heading and the sentence under it and know what it is about: pages, notes, docs, READMEs, plans, commit messages, replies and reports. Openings name the problem, headings are the reader's questions, and every new term is explained in everyday words. Use when drafting or reviewing a page, note, doc, README, plan or commit message, when checking writing style, or for /plain-english. The Writing policy in AGENTS.md covers replies."
 license: MIT
 ---
 
@@ -14,9 +14,8 @@ read English as a second language, so the words are common ones and every senten
 
 1. The repository's `docs/writing.md`, when it has one.
 2. This skill.
-3. `writing-guidelines`, which fetches Vercel's rules. They hold wherever this skill says
-   nothing. Where it is not installed, such as with the Claude Code plugin alone, this skill's
-   rules apply on their own.
+3. Vercel's writing rules, which a review fetches (see Review). They hold wherever this skill
+   says nothing. When they cannot be fetched, this skill's rules apply on their own.
 
 This skill overrides Vercel's rules in two places:
 
@@ -103,13 +102,17 @@ The same term, explained:
 
 ## Review
 
+Review the files the user names. When they name none, ask which files to review.
+
 1. Run `node "<this skill's folder>/scripts/skim.mjs" <file>...` and read only its output.
    Write one sentence on what the piece covers, and check that each first sentence answers its
    heading. When either fails, rewrite the heading or the first sentence.
 2. Fix what skim flags: first sentences and summary sentences over 25 words, and words from
    its list of regional words. It exits 1 while anything is flagged. `--flags` prints only the flags, for many
    files at once.
-3. When `writing-guidelines` is in the session's list of skills, run it with the repository's
-   `docs/writing.md` on top. When it is not, skip this step and say so in the report.
+3. Fetch Vercel's rules before each review, from
+   `https://raw.githubusercontent.com/vercel-labs/writing-guidelines/main/command.md`, and
+   check the files against every rule in them, with the repository's `docs/writing.md` on top.
+   When the fetch fails, skip this step and say so in the report.
 4. Report each finding as `file:line - issue -> fix`, grouped by file, and "pass" for a clean
    file.
