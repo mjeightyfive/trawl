@@ -68,8 +68,8 @@ Every session watches the usage window, not only a scoped one.
   a fresh session. Unattended, write it without asking.
 
 DATA FOLDER
-<data> holds only the usage log (usage-calibration.jsonl), subscriptions.json
-and skills-consumers. Working files go where Long runs in AGENTS.md puts
+<data> holds only subscriptions.json, which PLAN reads, and files that
+skills-setup keeps there. Working files go where Long runs in AGENTS.md puts
 them.
 
 PLAN
@@ -91,24 +91,18 @@ it. Never assume one.
   relative sizes only.
 
 CALIBRATION ROWS
-<data>/usage-calibration.jsonl is the usage log, shared by every repo, tool
-and session. Estimates only improve if each estimate is paired with what it
-actually cost, so a sample is two rows joined by id. Write them only through
-the script, which fixes the keys, checks the types and refuses a bad row:
-  node "<this skill's folder>/scripts/calibration.mjs" <command>
-Replace the folder placeholder with the path to the scope skill. Run it with
---help for every command, every key of a row and an example of each.
-- Before estimating, run advise --tool <tool> --model <model> --plan <plan>.
-  Scale the new estimate by what it prints and copy the basis it names.
-- Before a stage starts, append its estimate row with
-  add estimate --json '<row>', copied from the plan file, and keep the id
-  it prints. A stage without an estimate gets no estimate row, and its
-  sample is lost.
-- At the stage boundary, append its result row with
-  add result --json '<row>', covering that id. Stages that ran in parallel,
-  or were not re-read in between, get one result covering all of them. A
-  reading that was not taken is "unknown", never 0.
-- The handoff gets an estimate and a result of its own, so the reserve
+The usage log is the stage table in this project's plan files. Each row
+keeps a stage's estimate, written before the stage starts, and its actual %
+and run time, filled in at its boundary. Estimates only improve if each
+estimate is paired with what it actually cost.
+- Before estimating, read the finished rows for this tool, model and plan
+  in earlier plan files. With three or more, scale the new estimate by how
+  their actuals compared with their likely estimates, and mark the basis
+  "measured". With fewer, mark it "guess".
+- A stage without an estimate has no sample.
+- A reading that was not taken is "unknown", never 0. Stages that ran in
+  parallel, or were not re-read in between, share one actual.
+- The handoff gets an estimate and an actual of its own, so the reserve
   becomes a measured figure.
-- A whole task gets one estimate before work starts and one result, with
-  the savings object, when the final acceptance decision is made.
+- A whole task gets one estimate before work starts and one actual when the
+  final acceptance decision is made.

@@ -1,6 +1,6 @@
 ---
 name: scope
-description: "Scope a larger task to the usage limits: read usage and the calibration file, stage and budget the work against a reserve, route chunks to model tiers, verify with a fresh agent, print prompts for other sessions, and hand off when a stage does not fit. Use ONLY when the user types /scope or explicitly asks for a staged, budgeted run. Do NOT use for questions or small jobs, or for a choice between approaches, which is /explore."
+description: "Scope a larger task to the usage limits: read usage and past estimates, stage and budget the work against a reserve, route chunks to model tiers, verify with a fresh agent, print prompts for other sessions, and hand off when a stage does not fit. Use ONLY when the user types /scope or explicitly asks for a staged, budgeted run. Do NOT use for questions or small jobs, or for a choice between approaches, which is /explore."
 disable-model-invocation: true
 ---
 
@@ -32,9 +32,13 @@ REFERENCES
 Read each when it applies, and follow it. Sections below name them in caps.
 - PROPOSING WORK, WINDOW, DATA FOLDER, PLAN and CALIBRATION ROWS,
   references/estimates.md: read once per session, before the first estimate.
-  Run `node "<this skill's folder>/scripts/calibration.mjs"` to check the log.
-- UNATTENDED RUNS, references/unattended-runs.md: before starting anything
-  that keeps going after the turn that started it.
+  CALIBRATION ROWS there says where estimates and actuals are kept.
+- UNATTENDED RUNS: start anything that keeps going after the turn that
+  started it only through this tool's own background feature. Without one,
+  say so and give me the command to run myself. Its liveness checks, a
+  minute after launch and a few minutes later, read the tool's status for
+  the run and its latest output. That status and output are its heartbeat
+  and exit marker.
 - HANDOFF, references/handoff.md: whenever the session ends with a stage
   later, parked or unfinished.
 - PROMPTS FOR OTHER SESSIONS, references/prompts.md: when work goes to
@@ -50,12 +54,13 @@ SIZE THE REQUEST
   neither done nor parked, and check each parked item against anything I
   have said since.
 - Anything larger: read usage first (window, cap, context window, reset
-  time, and the plan they belong to, as PLAN says) and run advise as
-  CALIBRATION ROWS says. Rows from any other tool give relative sizes
+  time, and the plan they belong to, as PLAN says) and read past estimates
+  as CALIBRATION ROWS says. Rows from any other tool give relative sizes
   only. Then do bounded discovery, only enough to
   name the outcome, acceptance criteria, chunks, stages and any blocker.
-  Append an estimate row for discovery before it starts and its result row
-  afterwards, so discovery is a sample too.
+  Note an estimate for discovery before it starts and its actual
+  afterwards, and put both in the plan file's table, so discovery is a
+  sample too.
 
 DECISIONS
 Run as far as the limits allow without waiting for me.
@@ -185,8 +190,8 @@ One table in chat, one row per chunk, including coordination, validation
 and likely recovery:
 stage | now, later or parked | chunk | done when | depends on | agent |
 model | effort | % of window (low / likely / high) | confidence | basis
-- Derive percentages from the script's advise command and deltas measured in
-  this session. Mark each row's basis as measured, calibrated or guess. A
+- Derive percentages from past estimates and actuals, as CALIBRATION ROWS
+  says, and deltas measured in this session. Mark each row's basis as measured, calibrated or guess. A
   guess is allowed if labelled, with a wide range.
 - Close the table with: the now-stages total, the reserve, the usable
   budget, the headroom left after the now-stages, the later-stages total,
@@ -206,9 +211,9 @@ EXECUTE
   the likely total has grown by more than 50%, test the remaining
   now-stages again and move what no longer fits to later. Park scope growth
   and blockers as DECISIONS says. None of these stops the run.
-- Append each stage's estimate row before the stage starts. At each stage
-  boundary update the plan file, append that stage's result row, then test
-  the next stage against the usable budget again, using what the finished
+- Write each stage's estimate in the plan file before the stage starts. At
+  each stage boundary fill in that stage's actual % and run time there, then
+  test the next stage against the usable budget again, using what the finished
   stages actually cost. Start it only if it still fits. If it does not, go
   to HANDOFF.
 - Before launching subagents or unattended runs, everything in flight must

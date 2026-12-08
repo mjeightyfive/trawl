@@ -27,7 +27,7 @@ import { constants, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
-const REFUSAL = 'Refused: the runner does not run git or gh, apart from gh run view <number> --log-failed. Run a read-only git or gh command directly. Print a command that writes to a remote or a service, with one line on what it does, and run it only on the author\'s yes.';
+const REFUSAL = 'Refused: the runner does not run git or gh. Run a read-only git or gh command directly. Print a command that writes to a remote or a service, with one line on what it does, and run it only on the author\'s yes.';
 
 function exitFromSignal(signal) {
   const number = constants.signals[signal];
@@ -218,19 +218,9 @@ function pointLatest(dir, name, file) {
   }
 }
 
-function isLogFailed(cmd) {
-  return basename(cmd[0]).toLowerCase() === 'gh'
-    && cmd.length === 5
-    && cmd[1] === 'run'
-    && cmd[2] === 'view'
-    && /^[0-9]+$/.test(cmd[3])
-    && cmd[4] === '--log-failed';
-}
-
 function refusedVcs(cmd) {
   const program = basename(cmd[0]).toLowerCase();
-  if (program !== 'git' && program !== 'gh') return false;
-  return !isLogFailed(cmd);
+  return program === 'git' || program === 'gh';
 }
 
 const { name, tee, keep, lineCount, cmd } = parseArgs(process.argv.slice(2));

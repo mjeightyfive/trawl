@@ -7,7 +7,7 @@ license: MIT
 
 # Drive: generate a verification skill
 
-This skill generates a scripted way to drive the real app and prove behaviour, as a project-local skill (`.agents/skills/verify-<app>/`) tailored to the repo. Claude Code finds it through the `.claude/skills` symlink; Cursor and Codex read `.agents/skills/` directly. It is not in the skill manifest, so `update` leaves it alone: name it in the repository's `AGENTS.md`, outside the generated blocks, so agents in every tool know it exists. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
+This skill generates a scripted way to drive the real app and prove behaviour, as a project-local skill (`.agents/skills/verify-<app>/`) tailored to the repo. Claude Code finds it through the `.claude/skills` symlink; Cursor and Codex read `.agents/skills/` directly. It is not in the skill manifest, so `update` leaves it alone: print the line that names it, for the author to add to the repository's `AGENTS.md` outside the generated blocks, so agents in every tool know it exists. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
 
 ## 1. Interview the repo, then propose the toolset
 

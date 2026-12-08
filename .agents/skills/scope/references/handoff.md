@@ -1,7 +1,7 @@
 HANDOFF
 Write one whenever the session ends with a stage later, parked or
-unfinished. Ask me first; unattended, write it without asking. Save it as a file beside the plan file. Append the handoff's
-estimate row before writing it and its result row after the second pass, as
+unfinished. Ask me first; unattended, write it without asking. Save it as a file beside the plan file. Record the handoff's
+estimate before writing it and its actual after the second pass, as
 CALIBRATION ROWS says.
 
 Write a handoff document that lets another AI continue this work in a fresh
@@ -19,9 +19,9 @@ Rules:
 Structure:
 1. Objective: what's being built and why
 2. Current state: what exists and works right now, and each stage with its
-   status from the plan file. For a stage in progress, the id of its
-   estimate row, already appended: the next session appends the result row
-   covering it at the stage boundary
+   status from the plan file. For a stage in progress, its estimate,
+   already in the plan file: the next session fills in its actual at the
+   stage boundary
 3. Decisions & rationale: locked-in choices, each with its reason
 4. Constraints: stack, versions, requirements, hard limits, ruled-out
    options
