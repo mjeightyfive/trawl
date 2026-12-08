@@ -6,23 +6,6 @@ This file holds this project's changes to the installed `improve` skill. `skills
 overwrite: why it exists, the file inside the skill, and either the published text to find and
 the text that replaces it, or a whole file to add.
 
-## no-ai-traces
-
-Why: the published rule defers to the project's own rules for branches, commits and attribution. This project states them in the rule itself.
-File: `SKILL.md`
-
-Find:
-
-~~~
-7. **Follow the project's own rules for branches, commits and attribution in anything you write**, plan files and `plans/README.md` included. `AGENTS.md`, where the project has one, gives them.
-~~~
-
-Replace:
-
-~~~
-7. **No trace of AI tooling, and no new or switched branch, in anything you write**, plan files and `plans/README.md` included. The Non-negotiable rules in `AGENTS.md`, where the project has them, give the details.
-~~~
-
 ## usage-log
 
 Why: the published plan template names the calibration rows `/scope` keeps. This project names the usage log in the data folder.
