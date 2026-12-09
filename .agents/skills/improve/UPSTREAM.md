@@ -33,4 +33,4 @@ Local changes:
 - The security lens finds credentials with the repository's secret scanner and redacted output, instead of reading for keys by hand.
 - Recon reads commit history as file names only and leaves vendored dependency folders unread.
 - The plan template takes estimates from the calibration rows `/scope` keeps.
-- A project set up with `skills-setup` gets Hard Rule 7 and the plan template's usage-log wording back through `.agents/overwrites/improve/OVERWRITES.md`, which `init` and `update` seed once and then apply. Other replaced text the project can add to that file itself.
+- A project set up with `skills-setup` gets the plan template's usage-log wording back through `.agents/overwrites/improve/OVERWRITES.md`, which `init` and `update` seed once and then apply. Other replaced text the project can add to that file itself.

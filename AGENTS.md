@@ -26,7 +26,7 @@ that reads this file — Claude Code, Cursor, Grok, Codex and anything else poin
    and running tests, linting, type checks, builds and dev servers need no approval. Do not
    hand back unverified work, and do not ask for output that the agent could have got itself.
 
-<!-- skills:policy:task-size:begin hash="ac028d7a741b95da" -->
+<!-- skills:policy:task-size:begin hash="aaa928593c10f84c" -->
 
 ## Working by task size
 
@@ -45,6 +45,8 @@ rules, skills hold the procedures, and `plans/` holds the record agents can be p
 
 Every path ends at the gate, and at the app driver when the change shows in the running app.
 
+Past a few steps, write the first reply as `estimates.md` says. Search the repository first, then one parent folder at a time; skip the home folder, Desktop and Documents unless needed.
+
 <!-- skills:policy:task-size:end -->
 
 <!-- skills:policy:proposing-work:begin hash="fc3c2d7ab47599ef" -->
@@ -56,7 +58,7 @@ The tiers are Deep, Standard and Mechanical. The rules, the effort table and the
 
 <!-- skills:policy:proposing-work:end -->
 
-<!-- skills:policy:long-runs:begin hash="c2bcb5dd519d5a8f" -->
+<!-- skills:policy:long-runs:begin hash="f85a24863fa3ebce" -->
 
 ## Long runs
 
@@ -65,6 +67,8 @@ Keep going until the named finish line. Stop only when blocked, at a stop the au
 Watch the usage window. Before a job of more than a few steps, check that its high estimate fits what is left of the window minus a handoff reserve. The window rules are in `.agents/skills/scope/references/estimates.md`.
 
 Keep contexts small. A long context is re-read on every call, so every call costs more as it grows. Past about 150k tokens, or half the context window, write the state into the plan file and continue in a fresh session. Fan reading and searching out to fresh agents in parallel; keep decisions, and edits to shared files, in one place, one at a time.
+
+Log your own work through `run-log.mjs` first, and report stalls and stages as `estimates.md` says. Ask for a paste or path only for output you cannot get yourself. Propose commands for repeated asks, new sessions for other work.
 
 A request to pair reverses this for the session: pause at each step and wait.
 

@@ -1,12 +1,21 @@
 #!/usr/bin/env node
 // Run a command, keep the full output in a log, and print one line.
 //
-//   node run-log.mjs [--name <n>] [--tee] [--keep <k>] [--lines <n>] [--] <command> [args...]
+//   node run-log.mjs [--name <n>] [--tee] [--keep <k>] [--lines <n>] [--timeout <s>] [--] <command> [args...]
+//   node run-log.mjs status [--name <n>] [--stall <s>]
+//   node run-log.mjs clean
 //
 // Success: PASS <name> <duration> <log path>
 // Failure: FAIL <name> exit <code> <duration> <log path>
 //           then the last <n> lines of output. <n> defaults to 20.
 //           --lines 0 prints the FAIL line only.
+// Timeout: TIMEOUT <name> after <duration> <log path>, then the last lines; exit 124.
+//
+// While a command runs, <log>.status.json beside the log holds pid, startedAt and
+// lastOutputAt, and on exit exitCode and endedAt. `status` reads the newest one per name and
+// prints RUNNING, STALLED, or the run's PASS, FAIL or TIMEOUT line. `clean` deletes the logs
+// and status files of every run that has ended. To run a program named status or clean, put
+// `--` before it.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -15,17 +24,28 @@ import {
   copyFileSync,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   readSync,
+  realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
   writeSync,
 } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { fileURLToPath } from 'node:url';
+
+const TIMEOUT_EXIT = 124;
+const STATUS_SUFFIX = '.status.json';
+const STATUS_WRITE_MS = 5000;
+const DEFAULT_STALL_SECONDS = 300;
 
 const REFUSAL = 'Refused: the runner does not run git or gh. Run a read-only git or gh command directly. Print a command that writes to a remote or a service, with one line on what it does, and run it only on the author\'s yes.';
 
@@ -49,6 +69,7 @@ function parseArgs(argv) {
   let tee = false;
   let keep = 5;
   let lineCount = 20;
+  let timeout = 0;
   let i = 0;
   for (; i < argv.length; i++) {
     const arg = argv[i];
@@ -66,6 +87,10 @@ function parseArgs(argv) {
       if (keep < 1) keep = 1;
     } else if (arg === '--lines') {
       lineCount = requireDigits(argv[++i], '--lines');
+    } else if (arg === '--timeout') {
+      timeout = requireDigits(argv[++i], '--timeout');
+      if (timeout < 1) failStart('--timeout needs a whole number of seconds above 0');
+      if (timeout > 2147483) failStart('--timeout is at most 2147483 seconds');
     } else if (arg.startsWith('-')) {
       failStart(`unknown argument ${arg}`);
     } else {
@@ -78,7 +103,7 @@ function parseArgs(argv) {
   if (name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
     failStart('invalid --name');
   }
-  return { name, tee, keep, lineCount, cmd };
+  return { name, tee, keep, lineCount, timeout, cmd };
 }
 
 function defaultName(cmd) {
@@ -197,6 +222,7 @@ function prune(dir, name, keep, currentFile) {
     for (const old of remove) {
       try {
         rmSync(join(dir, old), { force: true });
+        rmSync(join(dir, `${old}${STATUS_SUFFIX}`), { force: true });
       } catch {
         // A locked log is left in place.
       }
@@ -223,11 +249,185 @@ function refusedVcs(cmd) {
   return program === 'git' || program === 'gh';
 }
 
-const { name, tee, keep, lineCount, cmd } = parseArgs(process.argv.slice(2));
-if (refusedVcs(cmd)) {
-  writeSync(1, `${REFUSAL}\n`);
-  process.exit(2);
+const STAMPED_LOG = /-\d{8}-\d{6}-\d{3}\.log$/;
+
+function within(ms) {
+  if (!Number.isFinite(ms)) return 'an unknown time';
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
 }
+
+/**
+ * What a run is doing at `now` (milliseconds), from its status file. `status.alive === false`
+ * means the runner's process is gone. Pure, so tests pass fixed times instead of waiting.
+ */
+export function runState(status, now, stallSeconds = DEFAULT_STALL_SECONDS) {
+  const startedAt = Date.parse(status.startedAt);
+  if (Number.isInteger(status.exitCode)) {
+    const durationMs = Number.isFinite(status.durationMs)
+      ? status.durationMs
+      : Date.parse(status.endedAt) - startedAt;
+    let state = status.exitCode === 0 ? 'PASS' : 'FAIL';
+    if (status.timedOut) state = 'TIMEOUT';
+    return { state, exitCode: status.exitCode, durationMs };
+  }
+  const elapsedMs = now - startedAt;
+  const sinceOutputMs = now - Date.parse(status.lastOutputAt ?? status.startedAt);
+  const quiet = !Number.isFinite(sinceOutputMs) || sinceOutputMs > stallSeconds * 1000;
+  if (!status.pid || status.alive === false || quiet) {
+    return { state: 'STALLED', elapsedMs, sinceOutputMs };
+  }
+  return { state: 'RUNNING', elapsedMs, sinceOutputMs };
+}
+
+/** The one line a run prints, or `status` prints for it. */
+export function stateLine(status, result) {
+  const where = status.log ? ` ${status.log}` : '';
+  const duration = `${result.durationMs}ms`;
+  switch (result.state) {
+    case 'PASS':
+      return `PASS ${status.name} ${duration}${where}`;
+    case 'FAIL':
+      return `FAIL ${status.name} exit ${result.exitCode} ${duration}${where}`;
+    case 'TIMEOUT':
+      return `TIMEOUT ${status.name} after ${duration}${where}`;
+    case 'RUNNING':
+      return `RUNNING ${status.name} ${within(result.elapsedMs)}, last output ${within(result.sinceOutputMs)} ago${where}`;
+    default:
+      return `STALLED ${status.name} no output for ${within(result.sinceOutputMs)}${where}`;
+  }
+}
+
+function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code !== 'ESRCH';
+  }
+}
+
+function hasEnded(status) {
+  return Number.isInteger(status.exitCode) || !processAlive(status.pid);
+}
+
+function readStatuses(dir) {
+  let files;
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const file of files) {
+    if (!file.endsWith(STATUS_SUFFIX)) continue;
+    const logFile = file.slice(0, -STATUS_SUFFIX.length);
+    if (!STAMPED_LOG.test(logFile)) continue;
+    try {
+      const status = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      if (typeof status?.name !== 'string') continue;
+      found.push({ ...status, logFile, log: join(dir, logFile) });
+    } catch {
+      // A half-written or foreign file is skipped.
+    }
+  }
+  return found;
+}
+
+function statusCommand(argv) {
+  let only;
+  let stall = DEFAULT_STALL_SECONDS;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--name') {
+      only = argv[++i];
+      if (only === undefined) failStart('missing value for --name');
+    } else if (arg === '--stall') {
+      stall = requireDigits(argv[++i], '--stall');
+    } else {
+      failStart(`unknown argument ${arg}`);
+    }
+  }
+  const dir = logFolder();
+  const newest = new Map();
+  for (const status of readStatuses(dir)) {
+    if (only !== undefined && status.name !== only) continue;
+    const seen = newest.get(status.name);
+    if (!seen || stampKey(status.logFile) > stampKey(seen.logFile)) newest.set(status.name, status);
+  }
+  if (newest.size === 0) {
+    writeSync(1, only === undefined ? `No runs in ${dir}\n` : `No runs named ${only} in ${dir}\n`);
+    return 0;
+  }
+  const now = Date.now();
+  const shown = [...newest.keys()].sort().map((runName) => {
+    const status = newest.get(runName);
+    const checked = Number.isInteger(status.exitCode) ? status : { ...status, alive: processAlive(status.pid) };
+    return stateLine(checked, runState(checked, now, stall));
+  });
+  writeSync(1, `${shown.join('\n')}\n`);
+  return 0;
+}
+
+function cleanCommand(argv) {
+  if (argv.length > 0) failStart(`unknown argument ${argv[0]}`);
+  const dir = logFolder();
+  let files;
+  try {
+    files = readdirSync(dir);
+  } catch {
+    files = [];
+  }
+  const statuses = new Map(readStatuses(dir).map((status) => [status.logFile, status]));
+  let deleted = 0;
+  for (const file of files) {
+    if (!STAMPED_LOG.test(file)) continue;
+    const status = statuses.get(file);
+    let ended = false;
+    if (status) {
+      ended = hasEnded(status);
+    } else {
+      try {
+        ended = lstatSync(join(dir, file)).isFile() && hasExitMarker(dir, file);
+      } catch {
+        // An unreadable log stays.
+      }
+    }
+    if (!ended) continue;
+    try {
+      rmSync(join(dir, file), { force: true });
+      rmSync(join(dir, `${file}${STATUS_SUFFIX}`), { force: true });
+      deleted += 1;
+    } catch {
+      // A locked log is left in place.
+    }
+  }
+  for (const [logFile, status] of statuses) {
+    if (!existsSync(join(dir, logFile)) && hasEnded(status)) {
+      rmSync(join(dir, `${logFile}${STATUS_SUFFIX}`), { force: true });
+    }
+  }
+  let left = [];
+  try {
+    left = readdirSync(dir);
+  } catch {
+    // Nothing is left to tidy.
+  }
+  for (const file of left) {
+    if (!file.endsWith('-latest.log')) continue;
+    const prefix = `${file.slice(0, -'latest.log'.length)}`;
+    const stillHasLog = left.some((other) => other.startsWith(prefix) && STAMPED_LOG.test(other)
+      && /^\d{8}-\d{6}-\d{3}\.log$/.test(other.slice(prefix.length)));
+    if (!stillHasLog) rmSync(join(dir, file), { force: true });
+  }
+  writeSync(1, `Deleted ${deleted} ended run${deleted === 1 ? '' : 's'} from ${dir}\n`);
+  return 0;
+}
+
 function openLogs(logName) {
   const preferred = logFolder();
   const fallback = join(tmpdir(), `${repoBase()}-runs`);
@@ -250,105 +450,185 @@ function openLogs(logName) {
   };
 }
 
-const started = Date.now();
-const { dir, file, path: logPath, fd, linkMode, warning } = openLogs(name);
-if (warning) writeSync(2, `${warning}\n`);
-if (fd !== null) {
-  writeSync(fd, `command: ${showCommand(cmd)}\nfolder: ${dir}\nstart: ${new Date(started).toISOString()}\n`);
-}
-
-const lines = [];
-let partial = '';
-const decoder = new StringDecoder('utf8');
-let settled = false;
-let child;
-
-function take(buf, destFd) {
-  if (settled) return;
-  if (fd !== null) writeSync(fd, buf);
-  if (tee) writeSync(destFd, buf);
-  partial += decoder.write(buf);
-  const parts = partial.split(/\r*\n/);
-  partial = parts.pop() ?? '';
-  for (const line of parts) lines.push(line);
-}
-
-function finish(code, signal) {
-  if (settled) return;
-  settled = true;
-  const rest = decoder.end();
-  if (rest) partial += rest;
-  if (partial.length) {
-    lines.push(partial);
-    if (fd !== null) writeSync(fd, '\n');
+function runCommand({ name, tee, keep, lineCount, timeout, cmd }) {
+  if (refusedVcs(cmd)) {
+    writeSync(1, `${REFUSAL}\n`);
+    process.exit(2);
   }
-  partial = '';
-  const ended = Date.now();
-  const duration = `${ended - started}ms`;
-  const exitCode = signal ? exitFromSignal(signal) : code;
-  const exitLabel = String(exitCode);
+
+  const started = Date.now();
+  const { dir, file, path: logPath, fd, linkMode, warning } = openLogs(name);
+  if (warning) writeSync(2, `${warning}\n`);
   if (fd !== null) {
-    writeSync(
-      fd,
-      `exit: ${exitLabel} duration: ${duration} end: ${new Date(ended).toISOString()}\n`,
-    );
-    closeSync(fd);
-    if (linkMode === 'copy') {
-      const latest = join(dir, `${name}-latest.log`);
-      rmSync(latest, { force: true });
-      copyFileSync(logPath, latest);
-    }
-    prune(dir, name, keep, file);
+    writeSync(fd, `command: ${showCommand(cmd)}\nfolder: ${dir}\nstart: ${new Date(started).toISOString()}\n`);
   }
-  const where = logPath ? ` ${logPath}` : '';
-  if (exitCode === 0) {
-    writeSync(1, `PASS ${name} ${duration}${where}\n`);
-  } else {
-    const shown = [`FAIL ${name} exit ${exitLabel} ${duration}${where}`, ...tailLines(lines, lineCount)];
-    writeSync(1, `${shown.join('\n')}\n`);
-  }
-  process.exit(exitCode);
-}
 
-let stopping = false;
-
-function signalGroup(signal) {
-  if (!child?.pid) return;
-  try {
-    process.kill(-child.pid, signal);
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      // The command has already gone.
-    }
-  }
-}
-
-function stop(signal) {
-  if (stopping || settled) return;
-  stopping = true;
-  signalGroup(signal);
-  const killLater = setTimeout(() => signalGroup('SIGKILL'), 5000);
-  const done = () => {
-    clearTimeout(killLater);
-    finish(1, signal);
+  const statusPath = logPath ? `${logPath}${STATUS_SUFFIX}` : null;
+  const status = {
+    name,
+    log: logPath,
+    command: showCommand(cmd),
+    pid: process.pid,
+    startedAt: new Date(started).toISOString(),
+    lastOutputAt: new Date(started).toISOString(),
   };
-  if (!child || child.exitCode !== null || child.signalCode !== null) done();
-  else child.once('close', done);
+  let lastStatusWrite = 0;
+  let statusTimer = null;
+
+  function writeStatus() {
+    if (!statusPath) return;
+    clearTimeout(statusTimer);
+    statusTimer = null;
+    lastStatusWrite = Date.now();
+    try {
+      const pending = `${statusPath}.tmp`;
+      writeFileSync(pending, `${JSON.stringify(status)}\n`, { mode: 0o600 });
+      renameSync(pending, statusPath);
+    } catch {
+      // The status file never hides the command's result.
+    }
+  }
+
+  function noteOutput() {
+    status.lastOutputAt = new Date().toISOString();
+    const wait = lastStatusWrite + STATUS_WRITE_MS - Date.now();
+    if (wait <= 0) {
+      writeStatus();
+    } else if (!statusTimer) {
+      statusTimer = setTimeout(writeStatus, wait);
+      statusTimer.unref();
+    }
+  }
+
+  const lines = [];
+  let partial = '';
+  const decoder = new StringDecoder('utf8');
+  let settled = false;
+  let stopping = false;
+  let timedOut = false;
+  let child;
+
+  function take(buf, destFd) {
+    if (settled) return;
+    if (fd !== null) writeSync(fd, buf);
+    if (tee) writeSync(destFd, buf);
+    partial += decoder.write(buf);
+    const parts = partial.split(/\r*\n/);
+    partial = parts.pop() ?? '';
+    for (const line of parts) lines.push(line);
+    noteOutput();
+  }
+
+  function finish(code, signal) {
+    if (settled) return;
+    settled = true;
+    const rest = decoder.end();
+    if (rest) partial += rest;
+    if (partial.length) {
+      lines.push(partial);
+      if (fd !== null) writeSync(fd, '\n');
+    }
+    partial = '';
+    const ended = Date.now();
+    const duration = `${ended - started}ms`;
+    let exitCode = signal ? exitFromSignal(signal) : code;
+    if (timedOut) exitCode = TIMEOUT_EXIT;
+    if (fd !== null) {
+      if (timedOut) writeSync(fd, `timeout: stopped after the ${timeout}s limit\n`);
+      writeSync(fd, `exit: ${exitCode} duration: ${duration} end: ${new Date(ended).toISOString()}\n`);
+      closeSync(fd);
+      if (linkMode === 'copy') {
+        const latest = join(dir, `${name}-latest.log`);
+        rmSync(latest, { force: true });
+        copyFileSync(logPath, latest);
+      }
+    }
+    status.exitCode = exitCode;
+    status.endedAt = new Date(ended).toISOString();
+    status.durationMs = ended - started;
+    if (timedOut) status.timedOut = true;
+    writeStatus();
+    if (fd !== null) prune(dir, name, keep, file);
+    const line = stateLine(status, runState(status, ended));
+    const shown = exitCode === 0 ? [line] : [line, ...tailLines(lines, lineCount)];
+    writeSync(1, `${shown.join('\n')}\n`);
+    process.exit(exitCode);
+  }
+
+  function signalGroup(signal) {
+    if (!child?.pid) return;
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {
+        // The command has already gone.
+      }
+    }
+  }
+
+  function stop(signal) {
+    if (stopping || settled) return;
+    stopping = true;
+    signalGroup(signal);
+    let giveUp;
+    const done = () => {
+      clearTimeout(killLater);
+      clearTimeout(giveUp);
+      finish(1, signal);
+    };
+    // A process that left the group can keep the output pipes open, so `close` may never
+    // come. One second after SIGKILL, stop reading and report anyway.
+    const killLater = setTimeout(() => {
+      signalGroup('SIGKILL');
+      giveUp = setTimeout(() => {
+        child?.stdout?.destroy();
+        child?.stderr?.destroy();
+        done();
+      }, 1000);
+    }, 5000);
+    if (!child || child.exitCode !== null || child.signalCode !== null) done();
+    else child.once('close', done);
+  }
+
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
+
+  child = spawn(cmd[0], cmd.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  status.childPid = child.pid;
+  writeStatus();
+  if (timeout) {
+    setTimeout(() => {
+      if (stopping || settled) return;
+      timedOut = true;
+      stop('SIGTERM');
+    }, timeout * 1000);
+  }
+  child.on('error', (err) => {
+    take(Buffer.from(`${err.message}\n`), 2);
+    finish(1, null);
+  });
+  child.stdout.on('data', (buf) => take(buf, 1));
+  child.stderr.on('data', (buf) => take(buf, 2));
+  child.on('close', (code, signal) => {
+    if (stopping) return;
+    finish(signal ? 1 : (code ?? 1), signal);
+  });
 }
 
-process.on('SIGINT', () => stop('SIGINT'));
-process.on('SIGTERM', () => stop('SIGTERM'));
+function main(argv) {
+  if (argv[0] === 'status') process.exit(statusCommand(argv.slice(1)));
+  if (argv[0] === 'clean') process.exit(cleanCommand(argv.slice(1)));
+  runCommand(parseArgs(argv));
+}
 
-child = spawn(cmd[0], cmd.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-child.on('error', (err) => {
-  take(Buffer.from(`${err.message}\n`), 2);
-  finish(1, null);
-});
-child.stdout.on('data', (buf) => take(buf, 1));
-child.stderr.on('data', (buf) => take(buf, 2));
-child.on('close', (code, signal) => {
-  if (stopping) return;
-  finish(signal ? 1 : (code ?? 1), signal);
-});
+function invokedDirectly() {
+  try {
+    return realpathSync(process.argv[1] ?? '') === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) main(process.argv.slice(2));
