@@ -26,7 +26,7 @@ that reads this file — Claude Code, Cursor, Grok, Codex and anything else poin
    and running tests, linting, type checks, builds and dev servers need no approval. Do not
    hand back unverified work, and do not ask for output that the agent could have got itself.
 
-<!-- skills:policy:task-size:begin hash="aaa928593c10f84c" -->
+<!-- skills:policy:task-size:begin hash="62dbd1cd59f25fd0" -->
 
 ## Working by task size
 
@@ -43,9 +43,9 @@ rules, skills hold the procedures, and `plans/` holds the record agents can be p
 | Nothing to check the work with | Propose the verification toolset first, as Verifying says. |
 | An audit or a backlog | Propose `/improve`. |
 
-Every path ends at the gate, and at the app driver when the change shows in the running app.
+Every path ends at the gate, at the app driver when the change shows in the running app, and at the fresh review that Verifying asks for.
 
-Past a few steps, write the first reply as `estimates.md` says. Search the repository first, then one parent folder at a time; skip the home folder, Desktop and Documents unless needed.
+Past a few steps, write the first reply as `estimates.md` says.
 
 <!-- skills:policy:task-size:end -->
 
@@ -58,17 +58,17 @@ The tiers are Deep, Standard and Mechanical. The rules, the effort table and the
 
 <!-- skills:policy:proposing-work:end -->
 
-<!-- skills:policy:long-runs:begin hash="f85a24863fa3ebce" -->
+<!-- skills:policy:long-runs:begin hash="ff97d88099bc730f" -->
 
 ## Long runs
 
-Keep going until the named finish line. Stop only when blocked, at a stop the author, a plan, or a skill has named, or when more exploring or debugging would not change what happens next. Then say what was tried and what would change it. Run read-only commands, git and gh included, without asking. Print destructive steps. Print a command that writes to a remote or a service with one line on what it does, and run it only on the author's yes. Keep the task list in a file in the repo so a later session can resume it. Put working files in the tool's scratchpad or `$TMPDIR/<task>/`, delete them when done, and keep lasting results in project files.
+Keep going until the named finish line. Stop only when blocked, at a stop the author, a plan, or a skill has named, or when more exploring or debugging would not change what happens next. Then say what was tried and what would change it. Run read-only commands, git and gh included, without asking. Print destructive steps. Print a command that writes to a remote or a service with one line on what it does, and run it only on the author's yes. Keep the task list in a file in the repo so a later session can resume it. Put working files in the tool's scratchpad or `$TMPDIR/<task>/`, delete them when done, except a file Needs you points the author to, whose delete command goes in the report, and keep lasting results in project files.
 
-Watch the usage window. Before a job of more than a few steps, check that its high estimate fits what is left of the window minus a handoff reserve. The window rules are in `.agents/skills/scope/references/estimates.md`.
+Before a job of more than a few steps, its high estimate must fit what is left of the window minus the handoff reserve, as WINDOW in `.agents/skills/scope/references/estimates.md` says.
 
-Keep contexts small. A long context is re-read on every call, so every call costs more as it grows. Past about 150k tokens, or half the context window, write the state into the plan file and continue in a fresh session. Fan reading and searching out to fresh agents in parallel; keep decisions, and edits to shared files, in one place, one at a time.
+One task per session: a long context is re-read on every call. On an unrelated request, past about 150k tokens, or after 4 hours of activity, write the state into the plan file and continue in a fresh session. Give a helper agent only a review or an independent chunk that is quick to brief and either large or cheaper on a smaller model, and name its model: Haiku 5.5 to read and search. Keep decisions and edits to shared files in one place.
 
-Log your own work through `run-log.mjs` first, and report stalls and stages as `estimates.md` says. Ask for a paste or path only for output you cannot get yourself. Propose commands for repeated asks, new sessions for other work.
+Log your own work through `run-log.mjs` first, and report stalls and stages as `estimates.md` says. Propose a command for an ask that repeats.
 
 A request to pair reverses this for the session: pause at each step and wait.
 
@@ -90,7 +90,7 @@ a pasted `#`; explain above it.
 
 <!-- skills:policy:command-prompts:end -->
 
-<!-- skills:policy:verifying:begin hash="3307706f364045cf" -->
+<!-- skills:policy:verifying:begin hash="ae00da4749499a54" -->
 
 ## Verifying
 
@@ -103,7 +103,7 @@ A check counts only if it could have failed. Spend tokens on checks that print a
 - Pick the test by the change. A user flow gets a driver journey. An invariant, a round trip, an idempotent action or an optimised path gets a property test from the language's generator library. A rewrite or migration gets a differential test against the old code, with irrelevant differences normalised and approved ones listed. While fixing, run the narrowest check that covers the change first, such as one test file or one package, and the full gate last.
 - A flaky test is fixed at its cause. Never skip it, add a sleep or retry it until it passes; when the cause cannot be found, delete it and say why under Found.
 - A change never loosens the check that judges it to reach green: no changed expected value, disabled rule, grown baseline or relaxed gate config. A test rewritten or deleted under the lines above, or a baseline shrinking as fixes land, is named under Changed with the reason.
-- A change that alters behaviour, alters a check, or matches a `REVIEW.md` trigger is checked by a fresh agent given the diff and the criteria, never the worker's conclusion, whatever its size: one changed line of logic counts. Code logic, security and changes to checks get a strong agent, on the Standard tier or above. It tries to break the change by running it on real inputs, on another model family where the tool offers one. A mechanical change, such as a rename, a file move, formatting, generated output or a text edit, skips the fresh agent only when a check that could fail covers it, and the report names that check. Any other change that is only text, such as docs, policy prose or a plan, gets an agent on the Mechanical tier, Haiku 5.5 in Claude Code. It must run every command example in the diff that this file's rules allow, and report each result or why it did not run. When unsure, review on the Standard tier. The criteria include the `REVIEW.md` items whose trigger the diff matches, and the verifier reads any changed check first. When two agents disagree about whether something works, settle it by running something — a test, a benchmark, a screenshot — never by a third opinion. Each such run states what it expects before it runs.
+- A change that alters behaviour, alters a check, or matches a `REVIEW.md` trigger is checked by a fresh agent given the diff of the task's own paths, new files included, and the criteria, never the worker's conclusion, whatever its size: one changed line of logic counts. Code logic, security and changes to checks get a strong agent, on the Standard tier or above. It tries to break the change by running it on real inputs, on another model family where the tool offers one. A mechanical change, such as a rename, a file move, formatting, generated output or a text edit, skips the fresh agent only when a check that could fail covers it, and the report names that check. Any other change that is only text, such as docs, policy prose or a plan, gets an agent on the Mechanical tier, Haiku 5.5 in Claude Code. It must run every command example in the diff that this file's rules allow, and report each result or why it did not run. When unsure, review on the Standard tier. The criteria include the `REVIEW.md` items whose trigger the diff matches, and the verifier reads any changed check first. When two agents disagree about whether something works, settle it by running something — a test, a benchmark, a screenshot — never by a third opinion. Each such run states what it expects before it runs.
 - Use the repository's own checks, its `verify-<app>` skill included, before improvising one, and turn anything done by hand twice into a script. Before asking the author for output, rerun the command through the runner, or reproduce it with the driver, and read the log.
 - A correction from the author fixes the case at hand. When the same correction comes a second time, turn it into a check in the same session — architecture, a type, a lint rule whose error names the fix, a test, or a driver journey — and keep prose, or a `REVIEW.md` item, for what needs judgement. New code takes the same order: a structure or a type before a rule. Propose `/correct` for a sweep across the repository.
 - An agent sees only the files it opened and copies the nearest example. Fixing a pattern means fixing the examples it would copy, too.
@@ -131,7 +131,7 @@ is about. Many readers read English as a second language.
 
 <!-- skills:policy:writing:end -->
 
-<!-- skills:policy:reporting-back:begin hash="6735c6fa3463e3f1" -->
+<!-- skills:policy:reporting-back:begin hash="70bfe50eb198b822" -->
 
 ## Reporting back
 
@@ -139,10 +139,10 @@ End a run with these headings:
 
 - **Needs you** — decisions or actions only the author can take, most blocking first. Write "Nothing." when there are none.
 - **Changed** — files touched and what changed.
-- **Found** — anything learned that was not a change.
+- **Found** — anything learned that was not a change, and one line on any rule that was unclear or cost a step for nothing.
 - **Not verified** — checks that did not run, and why.
 
-Each decision under Needs you is written so it can be made without reading back through the run. State it as one question, and say what waits on the answer. List the options below it, the recommended one first and marked "(recommended)", each with one short pro and one short con. A decision needs two real options or more. With one, it is an action, such as a sign-in, a secret or a command only the author may run, and gives the exact step or command.
+Write out each decision under Needs you, as the example shows, not as a pointer to a plan file. Put it as one question in bold, and say what waits on it. List its options as bullets with bold names, recommended first, marked "(recommended)", each with one short pro and one short con. A decision needs two real options or more. With one, it is an action, such as a sign-in, a secret or a command only the author may run, and gives the exact step or command.
 
 ```markdown
 **Needs you**
@@ -180,7 +180,7 @@ EOF
 )"
 ```
 
-A review lists only what would block the merge; a problem the change did not introduce is marked pre-existing and goes under Found. For each item give the file and line, why it is wrong, and how to show it fails. A security finding states what the failing test asserts, with no payload.
+A review lists every problem, blocking ones first; one the change did not introduce is marked pre-existing and goes under Found. For each item give the file and line, why it is wrong, and how to show it fails. A security finding states what the failing test asserts, with no payload.
 
 <!-- skills:policy:reporting-back:end -->
 
@@ -242,10 +242,8 @@ Profile `cli`. Generated from the skills manifest — edit there, not here.
 ### Who owns what
 
 - **coding behaviour** — Coding guidelines. karpathy/karpathy-guidelines governs how a change is made: assumptions, size, what it may touch, how it is verified. Where the guidelines say stop and ask, Long runs still holds: ask before the first edit, and mid-run stop only for a question the code cannot answer.
-- **prose style** — mine (patched). mine/plain-english sets how prose a person reads is written: openings that name the problem, headings that are the reader's questions, every new term explained in everyday words, and the skim check. It fires on its own, because drafting happens inside other tasks. Its review fetches Vercel's writing rules, which hold wherever plain-english says nothing; a repository's docs/writing.md outranks both.
+- **prose style** — mine (patched). mine/plain-english sets how prose a person reads is written, as Writing says, and adds the skim check. It fires on its own, because drafting happens inside other tasks. Its review fetches Vercel's writing rules, which hold wherever plain-english says nothing; a repository's docs/writing.md outranks both.
 
-Skills left out on purpose, with the reason for each: run `skills-setup list`.
-
-7 skills installed. Run `skills-setup list` to see them.
+7 skills installed. Run `skills-setup list` to see them and the ones left out on purpose, with the reason for each.
 
 <!-- skills:end -->
