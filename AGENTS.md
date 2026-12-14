@@ -26,12 +26,11 @@ that reads this file — Claude Code, Cursor, Grok, Codex and anything else poin
    and running tests, linting, type checks, builds and dev servers need no approval. Do not
    hand back unverified work, and do not ask for output that the agent could have got itself.
 
-<!-- skills:policy:task-size:begin hash="62dbd1cd59f25fd0" -->
+<!-- skills:policy:task-size:begin hash="bde57c6a77d321f7" -->
 
 ## Working by task size
 
-Match the path to the size of the request. Plan mode asks the questions, this file holds the
-rules, skills hold the procedures, and `plans/` holds the record agents can be pointed at.
+Match the path to the size of the request.
 
 | Size | Path |
 |---|---|
@@ -44,6 +43,8 @@ rules, skills hold the procedures, and `plans/` holds the record agents can be p
 | An audit or a backlog | Propose `/improve`. |
 
 Every path ends at the gate, at the app driver when the change shows in the running app, and at the fresh review that Verifying asks for.
+
+When a plan step's executor runs in another tool, start it from this chat as `.agents/skills/scope/references/executors.md` says.
 
 Past a few steps, write the first reply as `estimates.md` says.
 
@@ -58,7 +59,7 @@ The tiers are Deep, Standard and Mechanical. The rules, the effort table and the
 
 <!-- skills:policy:proposing-work:end -->
 
-<!-- skills:policy:long-runs:begin hash="ff97d88099bc730f" -->
+<!-- skills:policy:long-runs:begin hash="58dd437a1c810f4c" -->
 
 ## Long runs
 
@@ -68,13 +69,15 @@ Before a job of more than a few steps, its high estimate must fit what is left o
 
 One task per session: a long context is re-read on every call. On an unrelated request, past about 150k tokens, or after 4 hours of activity, write the state into the plan file and continue in a fresh session. Give a helper agent only a review or an independent chunk that is quick to brief and either large or cheaper on a smaller model, and name its model: Haiku 5.5 to read and search. Keep decisions and edits to shared files in one place.
 
+No unattended run before `/preflight` passes.
+
 Log your own work through `run-log.mjs` first, and report stalls and stages as `estimates.md` says. Propose a command for an ask that repeats.
 
 A request to pair reverses this for the session: pause at each step and wait.
 
 <!-- skills:policy:long-runs:end -->
 
-<!-- skills:policy:command-prompts:begin hash="918607f5e0f5549d" -->
+<!-- skills:policy:command-prompts:begin hash="8836504dbabc2ff2" -->
 
 ## Asking to run a command
 
@@ -82,15 +85,16 @@ The author decides from the approval prompt, so a command must read as what it d
 scripts, arguments and variables for their job: `check-c1.mjs --session a`, not `t.mjs a`;
 `$log_file`, not `$f`. Prefer the tool's own command, such as
 `npm version 1.4.0 --no-git-tag-version`, to inline code. A command that may need approval has
-no inline scripts, brace expansions or encoded text; put code in a named file. Its description
-starts with a verb (read, write, delete, run) and says what it touches and why. Before a
-delete, install, network call or action outside this folder, say in one or two chat sentences
-why, and whether it can be undone. A printed command has no comments, because zsh may not skip
-a pasted `#`; explain above it.
+no inline scripts, brace expansions or encoded text; put code in a named file. Any
+command passes prose as a file path or a `<<'EOF'` heredoc, never in quotes, which an
+apostrophe ends. Its description starts with a verb (read, write, delete, run) and says
+what it touches and why. Before a delete, install, network call or action outside this
+folder, say in one or two chat sentences why, and whether it can be undone. A printed
+command has no comments, because zsh may not skip a pasted `#`; explain above it.
 
 <!-- skills:policy:command-prompts:end -->
 
-<!-- skills:policy:verifying:begin hash="ae00da4749499a54" -->
+<!-- skills:policy:verifying:begin hash="9baa6d73115c3d29" -->
 
 ## Verifying
 
@@ -103,9 +107,9 @@ A check counts only if it could have failed. Spend tokens on checks that print a
 - Pick the test by the change. A user flow gets a driver journey. An invariant, a round trip, an idempotent action or an optimised path gets a property test from the language's generator library. A rewrite or migration gets a differential test against the old code, with irrelevant differences normalised and approved ones listed. While fixing, run the narrowest check that covers the change first, such as one test file or one package, and the full gate last.
 - A flaky test is fixed at its cause. Never skip it, add a sleep or retry it until it passes; when the cause cannot be found, delete it and say why under Found.
 - A change never loosens the check that judges it to reach green: no changed expected value, disabled rule, grown baseline or relaxed gate config. A test rewritten or deleted under the lines above, or a baseline shrinking as fixes land, is named under Changed with the reason.
-- A change that alters behaviour, alters a check, or matches a `REVIEW.md` trigger is checked by a fresh agent given the diff of the task's own paths, new files included, and the criteria, never the worker's conclusion, whatever its size: one changed line of logic counts. Code logic, security and changes to checks get a strong agent, on the Standard tier or above. It tries to break the change by running it on real inputs, on another model family where the tool offers one. A mechanical change, such as a rename, a file move, formatting, generated output or a text edit, skips the fresh agent only when a check that could fail covers it, and the report names that check. Any other change that is only text, such as docs, policy prose or a plan, gets an agent on the Mechanical tier, Haiku 5.5 in Claude Code. It must run every command example in the diff that this file's rules allow, and report each result or why it did not run. When unsure, review on the Standard tier. The criteria include the `REVIEW.md` items whose trigger the diff matches, and the verifier reads any changed check first. When two agents disagree about whether something works, settle it by running something — a test, a benchmark, a screenshot — never by a third opinion. Each such run states what it expects before it runs.
+- Every change is checked by a fresh agent given the diff of the task's own paths, new files included, and the criteria, never the worker's conclusion, whatever its size: one changed line of logic counts. It tries to break the change by running it on real inputs. Read `.agents/skills/drive/references/fresh-review.md` to pick its model and write its brief, and to see when a mechanical change may skip it. When two agents disagree about whether something works, settle it by a run — a test, a benchmark, a screenshot — whose expected result is written down first, never by a third opinion.
 - Use the repository's own checks, its `verify-<app>` skill included, before improvising one, and turn anything done by hand twice into a script. Before asking the author for output, rerun the command through the runner, or reproduce it with the driver, and read the log.
-- A correction from the author fixes the case at hand. When the same correction comes a second time, turn it into a check in the same session — architecture, a type, a lint rule whose error names the fix, a test, or a driver journey — and keep prose, or a `REVIEW.md` item, for what needs judgement. New code takes the same order: a structure or a type before a rule. Propose `/correct` for a sweep across the repository.
+- A correction from the author fixes the case at hand. When the same correction comes a second time, turn it into a check in the same session — architecture, a type, a lint rule whose error names the fix, a test, or a driver journey. Record a judgement call in the repository, never only in a tool's own memory, which no other agent reads. A mistake a diff shows gets a `REVIEW.md` item. Any other, such as one in a chat reply, gets a line under `## Corrections` in this file, outside the generated blocks; add the heading if it is missing. New code takes the same order: a structure or a type before a rule. Propose `/correct` for a sweep across the repository.
 - An agent sees only the files it opened and copies the nearest example. Fixing a pattern means fixing the examples it would copy, too.
 - Never write a comment, doc or rule that justifies a workaround. Fix the cause, or report the workaround under Found.
 - Design or visual work — layout, styling, imagery, motion — is checked with the repository's visual tests where they exist, and otherwise screenshotted at the widths and themes the change can affect. Check 375, 768 and 1280 px for a layout change, and both themes at one width for a colour-only change where the site has both. Save screenshots in the task's temp folder. Without a browser, it goes under Not verified. Either way, how it looks is the author's call, and Needs you asks them to look, as its example shows. A design choice with real alternatives is a decision there, with its options.
@@ -131,7 +135,7 @@ is about. Many readers read English as a second language.
 
 <!-- skills:policy:writing:end -->
 
-<!-- skills:policy:reporting-back:begin hash="70bfe50eb198b822" -->
+<!-- skills:policy:reporting-back:begin hash="57514775298796e8" -->
 
 ## Reporting back
 
@@ -153,7 +157,7 @@ Write out each decision under Needs you, as the example shows, not as a pointer 
 2. **Look at the product grid on `/products`** at 375, 768 and 1280 px, light and dark. The gap between cards went from 16 to 24 px. See screenshots in `$TMPDIR/product-grid/`.
 ```
 
-When the run leaves a diff uncommitted, end with these three blocks, filled in, each pasted whole; `<repo>` is the repository's absolute path. All three make a branch and a pull request; the second alone commits on the current branch. One command per line, each but the last ending in ` &&` so a failure stops the rest, and no comments. Without a GitHub remote, skip the third.
+When the run leaves a diff uncommitted, end with these three blocks, filled in, each in its own fence; `<repo>` is the repository's absolute path. The second alone commits on the current branch. Files that belong there, such as a plan, get the second block first, then blocks 1 to 3 for the rest. One command per line, each but the last ending in ` &&` so a failure stops the rest, and no comments. Without a GitHub remote, skip the third.
 
 ```bash
 cd <repo> &&
@@ -244,6 +248,6 @@ Profile `cli`. Generated from the skills manifest — edit there, not here.
 - **coding behaviour** — Coding guidelines. karpathy/karpathy-guidelines governs how a change is made: assumptions, size, what it may touch, how it is verified. Where the guidelines say stop and ask, Long runs still holds: ask before the first edit, and mid-run stop only for a question the code cannot answer.
 - **prose style** — mine (patched). mine/plain-english sets how prose a person reads is written, as Writing says, and adds the skim check. It fires on its own, because drafting happens inside other tasks. Its review fetches Vercel's writing rules, which hold wherever plain-english says nothing; a repository's docs/writing.md outranks both.
 
-7 skills installed. Run `skills-setup list` to see them and the ones left out on purpose, with the reason for each.
+8 skills installed. Run `skills-setup list` to see them and the ones left out on purpose, with the reason for each.
 
 <!-- skills:end -->

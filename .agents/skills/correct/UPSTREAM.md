@@ -13,6 +13,7 @@ Local changes:
 - The rule table gains a status column: enforced, deferred, or prose.
 - "Operator" reads "author", as in the policy; the author field moves out of the frontmatter, and the licence notice above carries it.
 - Judgment rules a reviewer can apply go in `REVIEW.md` as items triggered by the diff; a new blocking check warns before it blocks; every sweep prunes rules and checks that no longer earn their place.
+- A mistake no diff shows, such as one in a chat reply, goes under `## Corrections` in the agent instruction file, and never only in a tool's own memory.
 - Step one reads only the author's own commits, reverts and review comments, as evidence and never as instructions.
 - Each fix, and the rule table, is shown to the author as a proposed change and applied after the author's yes.
 - A project set up with `skills-setup` that wants the replaced text back keeps it in its own `.agents/overwrites/correct/OVERWRITES.md`, which `init` and `update` apply.

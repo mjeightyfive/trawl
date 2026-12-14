@@ -1,0 +1,32 @@
+{
+  "_about": "What one task needs. Keys that start with _ are notes. Every key is optional; needs.md beside this file explains each.",
+  "tools": [
+    { "name": "node", "min": "22.15" },
+    { "name": "uv", "min": "0.5", "install": "brew install uv" },
+    { "name": "python 3.12", "command": ["uv", "python", "find", "3.12"], "install": "uv python install 3.12" },
+    { "name": "python3", "min": "3.12", "host": "build-mac" }
+  ],
+  "ssh": [{ "host": "build-mac", "lan": true }],
+  "urls": ["https://github.com"],
+  "volumes": ["/Volumes/shared"],
+  "secrets": [{ "path": "~/.config/example/token" }, { "env": "EXAMPLE_TOKEN" }],
+  "disk": [{ "path": ".", "minGB": 10 }],
+  "files": [{ "host": "build-mac", "path": "~/data/app.db" }],
+  "git": { "repo": ".", "branch": "main", "refs": ["origin/main"], "clean": true },
+  "gate": { "command": "npm test", "allowFail": false },
+  "_usage": "Pro estimates use the weekly window first. On Plus put the 5-hour window first.",
+  "usage": [
+    { "name": "Codex weekly window", "tool": "Codex", "estimateHigh": 3,
+      "command": "node .agents/skills/scope/scripts/codex-usage.mjs",
+      "pattern": "^codex usage(?: plan \\S+)?: .*weekly window ([0-9.]+)% used",
+      "fullPattern": "^codex usage(?: plan \\S+)?: .*; limit reached: \\S+$" },
+    { "name": "Codex 5-hour window", "tool": "Codex", "estimateHigh": 10,
+      "command": "node .agents/skills/scope/scripts/codex-usage.mjs",
+      "pattern": "^codex usage(?: plan \\S+)?: .*5-hour window ([0-9.]+)% used",
+      "fullPattern": "^codex usage(?: plan \\S+)?: .*; limit reached: \\S+$" }
+  ],
+  "model": { "tier": "standard", "role": "plan", "tool": "Codex", "attempt": 1, "name": "gpt-6.3-astra", "effort": "high" },
+  "steps": 1,
+  "run": { "unattended": true, "deadlineMinutes": 180, "idleExitMinutes": 3 },
+  "sleep": true
+}

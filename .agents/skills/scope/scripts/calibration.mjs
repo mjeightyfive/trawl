@@ -2,7 +2,7 @@
 // documents every command and every key a row can carry. Appending a row is the only write:
 // nothing here rewrites or reorders the log.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,9 @@ export const RESULT_KEYS = [
   'kind', 'id', 'covers', 'date', 'tool', 'plan', 'limit', 'window_pct_before',
   'window_pct_after', 'cap_pct_before', 'cap_pct_after', 'duration_min', 'shared_account', 'note',
 ];
+/** The optional run key on an estimate: an unattended executor, or a stage a person takes part in. */
+export const RUN_KINDS = ['executor', 'interactive'];
+const runOf = (estimate) => estimate.run ?? 'interactive';
 
 /** Published multiples of Pro. Only plans listed here convert into each other. */
 export const PLAN_MULTIPLES = { pro: 1, 'max 5x': 5, 'max 20x': 20 };
@@ -36,6 +39,15 @@ const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 const isReading = (v) => v === 'unknown' || (isNumber(v) && v >= 0 && v <= 100);
 const planKey = (p) => String(p).trim().toLowerCase();
+
+/** One spelling per model: "claude-opus-5-5" and "Opus 5.5" both become "opus 5.5". */
+export const modelKey = (m) => String(m).trim().toLowerCase()
+  .replace(/^claude-/, '')
+  .replace(/-(\d+)-(\d+)$/, ' $1.$2')
+  .replace(/[-_\s]+/g, ' ');
+
+/** One name per tool: "Claude Code desktop" and "Claude Code CLI" are "Claude Code". */
+export const toolKey = (t) => String(t).trim().toLowerCase().replace(/^claude code\b.*$/, 'claude code');
 
 const SAVINGS_TEXT = ['policy_version', 'profile', 'task_class'];
 const SAVINGS_COUNTS = ['fixed_tokens', 'rework_rounds'];
@@ -92,7 +104,8 @@ export function rowProblems(row) {
     return [`kind must be "estimate" or "result", got ${JSON.stringify(row.kind)}`];
   }
   const keys = row.kind === 'estimate' ? ESTIMATE_KEYS : RESULT_KEYS;
-  const unknown = Object.keys(row).filter((k) => !keys.includes(k) && !(row.kind === 'result' && k === 'savings'));
+  const unknown = Object.keys(row).filter((k) => !keys.includes(k)
+    && !(row.kind === 'result' && k === 'savings') && !(row.kind === 'estimate' && k === 'run'));
   if (unknown.length) problems.push(`unknown key ${unknown.join(', ')} (put anything else in note)`);
   const missing = keys.filter((k) => !(k in row));
   if (missing.length) problems.push(`missing ${missing.join(', ')}`);
@@ -110,6 +123,9 @@ export function rowProblems(row) {
     for (const k of ['est_pct', 'est_min']) {
       const p = k in row && rangeProblem(row, k);
       if (p) problems.push(p);
+    }
+    if ('run' in row && !RUN_KINDS.includes(row.run)) {
+      problems.push(`run must be "executor" or "interactive", got ${JSON.stringify(row.run)}`);
     }
   } else {
     if ('covers' in row && !(Array.isArray(row.covers) && row.covers.length && row.covers.every(isText))) {
@@ -194,9 +210,10 @@ export function checkLog(text, { today = new Date().toISOString().slice(0, 10) }
     const twice = row.covers.filter((id) => covered.has(id));
     if (twice.length) problems.push(`covers ${twice.join(', ')}, already covered by an earlier result`);
     const covers = row.covers.filter((id) => estimates.has(id)).map((id) => estimates.get(id).row);
-    const groups = new Set(covers.map((e) => `${e.tool}\n${e.model}\n${planKey(e.plan)}`));
+    const groups = new Set(covers.map((e) => `${toolKey(e.tool)}\n${modelKey(e.model)}\n${planKey(e.plan)}`));
     if (groups.size > 1) problems.push('covers estimates from different tools, models or plans');
-    if (covers.some((e) => e.tool !== row.tool || planKey(e.plan) !== planKey(row.plan))) {
+    if (new Set(covers.map(runOf)).size > 1) problems.push('covers estimates from executor and interactive runs');
+    if (covers.some((e) => toolKey(e.tool) !== toolKey(row.tool) || planKey(e.plan) !== planKey(row.plan))) {
       problems.push('tool and plan must match the estimates it covers');
     }
     if (row.savings && covers.some((e) => e.limit !== row.limit)) {
@@ -232,7 +249,7 @@ export function checkLog(text, { today = new Date().toISOString().slice(0, 10) }
     }
     if (isNumber(row.duration_min)) {
       const likely = covers.reduce((s, e) => s + e.est_min[1], 0);
-      result.timeSamples.push({ line, tool, model, actual: row.duration_min, likely });
+      result.timeSamples.push({ line, tool, model, actual: row.duration_min, likely, run: runOf(covers[0]) });
     }
   }
 
@@ -240,6 +257,99 @@ export function checkLog(text, { today = new Date().toISOString().slice(0, 10) }
     if (!covered.has(id) && daysBetween(row.date, today) > ORPHAN_DAYS) result.orphans.push({ line, id });
   }
   return result;
+}
+
+const cellsOf = (line) => {
+  const cells = line.trim().split(/(?<!\\)\|/).map((c) => c.trim());
+  return cells.slice(cells[0] === '' ? 1 : 0, cells.at(-1) === '' ? -1 : undefined);
+};
+const isTableLine = (line) => line.trim().startsWith('|');
+const isRule = (line) => isTableLine(line) && cellsOf(line).every((c) => /^:?-{3,}:?$/.test(c));
+const MODEL_CELL = /^(.+?)\s+(low|medium|high|xhigh|max)\s*\((.+?),\s*(.+?)\)$/i;
+const ESTIMATE_CELL = /^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/;
+const ONE_NUMBER = /^\d+(?:\.\d+)?$/;
+
+/** Minutes from "N min", "N h" or "N h N min", decimals allowed; null for anything else. */
+function minutesOf(text) {
+  const m = /^(?:(\d+(?:\.\d+)?)\s*h)?\s*(?:(\d+(?:\.\d+)?)\s*min)?$/.exec(text.trim());
+  if (!m || (m[1] === undefined && m[2] === undefined)) return null;
+  return Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0);
+}
+
+/**
+ * Likely minutes of an estimated run time: one value as minutesOf reads it, or the middle of a
+ * range "A to B min" or "A to B h", such as the "0.5 to 6 min" that adviseTime gives executors.
+ */
+function estimatedMinutesOf(text) {
+  const range = /^(\d+(?:\.\d+)?)\s+to\s+(\d+(?:\.\d+)?)\s*(min|h)$/.exec(text.trim());
+  if (!range) return minutesOf(text);
+  const [low, high] = [Number(range[1]), Number(range[2])];
+  if (low > high) return null;
+  return ((low + high) / 2) * (range[3] === 'h' ? 60 : 1);
+}
+
+/**
+ * Samples from the stage tables in one plan file: every table whose header has a cell starting
+ * "estimate, % of window" and one equal to "actual %". A body row gives a usage sample when its
+ * model cell, its estimate cell and a one-number actual parse, and a time sample when its model
+ * cell and both run times parse. A row that gives neither is skipped and counted.
+ */
+export function stageSamples(markdown) {
+  const out = { samples: [], timeSamples: [], skipped: 0 };
+  // A table quoted inside a code fence is an example, not a stage that ran: blank those lines.
+  // As in CommonMark: a backtick fence's info string holds no backtick, and only a bare run of
+  // the same character, at least as long, closes it.
+  let fence = null;
+  const lines = String(markdown).replace(/\r\n/g, '\n').split('\n').map((text) => {
+    if (fence === null) {
+      const open = /^\s*(`{3,}(?=[^`]*$)|~{3,})/.exec(text)?.[1];
+      if (!open) return text;
+      fence = open;
+      return '';
+    }
+    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(text)?.[1];
+    if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
+    return '';
+  });
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (!isTableLine(lines[i]) || !isRule(lines[i + 1])) continue;
+    const header = cellsOf(lines[i]).map((c) => c.toLowerCase());
+    const col = (test) => header.findIndex(test);
+    const estimate = col((c) => c.startsWith('estimate, % of window'));
+    const actual = col((c) => c === 'actual %');
+    if (estimate === -1 || actual === -1) continue;
+    const model = col((c) => c.startsWith('model'));
+    const runTime = col((c) => c.startsWith('run time'));
+    const runsAs = col((c) => c === 'runs as');
+    let j = i + 2;
+    for (; j < lines.length && isTableLine(lines[j]); j++) {
+      const cells = cellsOf(lines[j]);
+      const line = j + 1;
+      const who = MODEL_CELL.exec(cells[model] ?? '');
+      let used = false;
+      if (who) {
+        const [, modelName, , tool, plan] = who.map((s) => s?.trim());
+        const est = ESTIMATE_CELL.exec(cells[estimate] ?? '');
+        const got = (cells[actual] ?? '').trim();
+        if (est && ONE_NUMBER.test(got)) {
+          const value = Number(got);
+          out.samples.push({ line, tool, model: modelName, plan, actual: value, likely: Number(est[2]), inRatio: value > 0 });
+          used = true;
+        }
+        const times = (cells[runTime] ?? '').split('/');
+        const planned = times.length === 2 ? estimatedMinutesOf(times[0]) : null;
+        const spent = times.length === 2 ? minutesOf(times[1]) : null;
+        if (times.length === 2 && planned !== null && spent !== null) {
+          const run = (cells[runsAs] ?? '').trim().toLowerCase() === 'executor' ? 'executor' : 'interactive';
+          out.timeSamples.push({ line, tool, model: modelName, actual: spent, likely: planned, run });
+          used = true;
+        }
+      }
+      if (!used) out.skipped++;
+    }
+    i = j - 1;
+  }
+  return out;
 }
 
 /** Summed actual over summed likely, so one tiny estimate cannot dominate. */
@@ -250,7 +360,7 @@ function ratioOf(samples) {
 
 /** Usage line for one tool, model and plan, converting other plans by their multiples if needed. */
 export function adviseUsage(result, { tool, model, plan }) {
-  const mine = result.samples.filter((s) => s.inRatio && s.tool === tool && s.model === model);
+  const mine = result.samples.filter((s) => s.inRatio && toolKey(s.tool) === toolKey(tool) && modelKey(s.model) === modelKey(model));
   const direct = mine.filter((s) => planKey(s.plan) === planKey(plan));
   if (direct.length >= MIN_SAMPLES && ratioOf(direct) !== null) {
     return `scale estimates by ${ratioOf(direct).toFixed(2)} (${direct.length} samples, ${plan}, measured)`;
@@ -272,10 +382,20 @@ export function adviseUsage(result, { tool, model, plan }) {
   return `too few samples (${have} of ${MIN_SAMPLES}): estimate as a guess and say so in basis`;
 }
 
-/** Time line for one tool and model. Minutes do not depend on the plan. */
-export function adviseTime(result, { tool, model }) {
-  const mine = result.timeSamples.filter((s) => s.tool === tool && s.model === model);
-  if (mine.length >= MIN_SAMPLES && ratioOf(mine) !== null) {
+/**
+ * Time line for one tool, model and kind of run. Minutes do not depend on the plan. Unattended
+ * executor runs are timed apart, because no person reads, answers or waits in them.
+ */
+export function adviseTime(result, { tool, model, run = 'interactive' }) {
+  const mine = result.timeSamples.filter((s) => toolKey(s.tool) === toolKey(tool) && modelKey(s.model) === modelKey(model)
+    && (s.run ?? 'interactive') === run);
+  const enough = mine.length >= MIN_SAMPLES && ratioOf(mine) !== null;
+  if (run === 'executor') {
+    return enough
+      ? `scale executor time estimates by ${ratioOf(mine).toFixed(2)} (${mine.length} samples, measured)`
+      : `too few executor time samples (${mine.length} of ${MIN_SAMPLES}): give run time as 0.5 to 6 min, the measured range, not a scaled guess`;
+  }
+  if (enough) {
     return `scale time estimates by ${ratioOf(mine).toFixed(2)} (${mine.length} samples, measured)`;
   }
   return `too few time samples (${mine.length} of ${MIN_SAMPLES}): estimate run time as a guess and say so in basis`;
@@ -293,13 +413,16 @@ export function report(result) {
   for (const { line, id } of result.orphans) {
     lines.push(`line ${line}: estimate ${id} has no result after ${ORPHAN_DAYS} days`);
   }
+  // Group through the keys, and label each group with the first spelling seen.
   const groups = new Map();
   for (const s of inRatios) {
-    const key = `${s.tool} / ${s.model} / ${s.plan}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(s);
+    const key = `${toolKey(s.tool)}\n${modelKey(s.model)}\n${planKey(s.plan)}`;
+    if (!groups.has(key)) groups.set(key, { label: `${s.tool} / ${s.model} / ${s.plan}`, samples: [] });
+    groups.get(key).samples.push(s);
   }
-  const ready = [...groups].filter(([, g]) => g.length >= MIN_SAMPLES && ratioOf(g) !== null);
+  const ready = [...groups.values()]
+    .filter(({ samples: g }) => g.length >= MIN_SAMPLES && ratioOf(g) !== null)
+    .map(({ label, samples }) => [label, samples]);
   if (ready.length) {
     lines.push('actual / likely estimate:');
     for (const [key, g] of ready) lines.push(`  ${key}: ${ratioOf(g).toFixed(2)} over ${g.length} samples`);
@@ -563,11 +686,29 @@ function calibrationAdd(file, kind, json) {
 }
 
 /** Print the usage and time scale factors for one tool, model and plan. */
-function calibrationAdvise(file, { tool, model, plan }) {
+function calibrationAdvise(file, { tool, model, plan, plans, run = 'interactive' }) {
   if (!tool || !model || !plan) die('advise needs --tool, --model and --plan');
+  if (!RUN_KINDS.includes(run)) die(`--run must be executor or interactive, got ${JSON.stringify(run)}`);
   const result = checkLog(existsSync(file) ? readFileSync(file, 'utf8') : '');
+  let tables = null;
+  if (plans !== undefined) {
+    const dir = plans && resolve(plans);
+    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) die(`--plans needs a folder, got ${JSON.stringify(plans)}`);
+    tables = { used: 0, skipped: 0 };
+    const names = readdirSync(dir).filter((name) => name.endsWith('.md')).sort();
+    for (const name of names) {
+      const path = join(dir, name);
+      if (!statSync(path).isFile()) continue;
+      const found = stageSamples(readFileSync(path, 'utf8'));
+      result.samples.push(...found.samples);
+      result.timeSamples.push(...found.timeSamples);
+      tables.used += new Set([...found.samples, ...found.timeSamples].map((s) => s.line)).size;
+      tables.skipped += found.skipped;
+    }
+  }
   console.log(adviseUsage(result, { tool, model, plan }));
-  console.log(adviseTime(result, { tool, model }));
+  console.log(adviseTime(result, { tool, model, run }));
+  if (tables) console.log(`stage tables: ${tables.used} rows used, ${tables.skipped} skipped`);
 }
 
 // The examples are printed flush left with no blank line inside, so each pastes whole.
@@ -575,7 +716,7 @@ function calibrationAdvise(file, { tool, model, plan }) {
 const HELP = `Usage (each command accepts --file <path>):
   calibration [--file <path>]
   calibration add estimate|result --json '<row>' [--file <path>]
-  calibration advise --tool <t> --model <m> --plan <p> [--file <path>]
+  calibration advise --tool <t> --model <m> --plan <p> [--run executor|interactive] [--plans <dir>] [--file <path>]
   calibration savings [--file <path>]
 
 The usage log is <data>/usage-calibration.jsonl, where <data> is $SKILLS_DATA_DIR, or ~/.ai
@@ -598,6 +739,15 @@ COMMANDS
       say so in basis". Usage converts between plans with published multiples of Pro
       (Pro 1, Max 5x 5, Max 20x 20) and is then marked scaled. Run time does not depend
       on the plan.
+      --run executor times unattended executor runs apart from interactive stages, and
+      --run interactive times the stages a person takes part in. The default is interactive.
+      With --plans <dir>, it also reads the stage table in every .md file directly in
+      <dir>, adds its rows to the log's samples, and prints a third line, "stage tables:
+      N rows used, M skipped". A row is used when its model cell reads like "Opus 5.5
+      High (Claude Code, Max 5x)" and it has an estimate "low / likely / high" with an
+      actual that is one number, or run times "<estimated> / <actual>" in "N min",
+      "N h" or "N h N min". The estimated side may also be a range such as "0.5 to 6
+      min", counted at its middle. advise never needs the log file to exist.
   calibration savings
       Report whole-task results and matched studies, as WHOLE TASKS below says. Read-only.
 
@@ -607,9 +757,13 @@ ESTIMATE ROW, appended before a stage starts
     "effort": "medium", "limit": "5h window", "plan": "<plan>", "est_pct": [2, 4, 7],
     "est_min": [20, 35, 60], "basis": "guess", "note": ""}'
   repo, task, stage, tool, model, effort, limit, plan and basis are non-empty text.
+  Write tool and model as the effort table in estimates.md names them, such as
+  Claude Code and Opus 5.5; advise compares them through toolKey and modelKey.
   est_pct is the share of the window in percent, and est_min the agent run time in
   minutes, each [low, likely, high] in that order. note is optional text. There is no
   "unknown": a stage without an estimate gets no estimate row, and its sample is lost.
+  run is optional: "executor" for an unattended run of a written plan, or "interactive"
+  for a stage a person takes part in. A row without run counts as interactive.
 
 RESULT ROW, appended at the stage boundary
   calibration add result --json '{"covers": ["skills-20261202-calibration-learning-1"],
@@ -759,7 +913,11 @@ export function runCalibration(args) {
   }
   const file = resolve(arg('--file', defaultLog()));
   if (command === 'add') calibrationAdd(file, kind, arg('--json'));
-  else if (command === 'advise') calibrationAdvise(file, { tool: arg('--tool'), model: arg('--model'), plan: arg('--plan') });
+  else if (command === 'advise') {
+    const plans = args.includes('--plans') ? (arg('--plans') ?? '') : undefined;
+    const run = args.includes('--run') ? (arg('--run') ?? '') : 'interactive';
+    calibrationAdvise(file, { tool: arg('--tool'), model: arg('--model'), plan: arg('--plan'), plans, run });
+  }
   else if (command === 'savings') calibration(file, savingsReport);
   else if (command === undefined || command.startsWith('--')) calibration(file);
   else die(`unknown calibration command ${command}`);

@@ -1,6 +1,6 @@
 ---
 name: scope
-description: "Scope a larger task to the usage limits: read usage and past estimates, stage and budget the work against a reserve, route chunks to model tiers, verify with a fresh agent, print prompts for other sessions, and hand off when a stage does not fit. Use ONLY when the user types /scope or explicitly asks for a staged, budgeted run. Do NOT use for questions or small jobs, or for a choice between approaches, which is /explore."
+description: "Scope a larger task to the usage limits: read usage and past estimates, stage and budget the work against a reserve, route chunks to model tiers, verify with a fresh agent, print prompts for other sessions, and hand off when a stage does not fit. Use when the user types /scope or asks for a staged, budgeted run. Not for questions or small jobs, or for a choice between approaches, which is /explore."
 disable-model-invocation: true
 ---
 
@@ -20,8 +20,8 @@ TERMS
   limit behind it (weekly, monthly or a credit balance). Read both however
   this tool exposes them, along with the time the window resets.
 - Percentages are of the full window unless they say otherwise.
-- Tiers are smallest, mid-tier and strongest: whatever models this tool
-  offers at those levels.
+- Tiers are Deep, Standard and Mechanical, as the effort table in
+  references/estimates.md defines them. The strongest tier is Deep.
 - A chunk is one piece of work with its own done condition. A stage is one
   or more chunks ending at a checkpoint.
 - ~ is the home directory of the device doing the work. If this tool cannot
@@ -38,11 +38,20 @@ Read each when it applies, and follow it. Sections below name them in caps.
   say so and give me the command to run myself. Its liveness checks, a
   minute after launch and a few minutes later, read the tool's status for
   the run and its latest output. That status and output are its heartbeat
-  and exit marker.
+  and exit marker. Before the launch, run the preflight check from the
+  context the run will use, and launch only when it exits 0. For a new or
+  changed needs file, follow .agents/skills/preflight/SKILL.md. For one
+  that passed from this context before, run only
+  `node .agents/skills/preflight/scripts/preflight.mjs <needs file> --mode unattended --usage-used <percent>`
+  where <percent> is the used share that you have just read for the first
+  usage window in the needs file. On exit 1, report the FAIL lines, and do
+  not retry without a fix.
 - HANDOFF, references/handoff.md: whenever the session ends with a stage
   later, parked or unfinished.
 - PROMPTS FOR OTHER SESSIONS, references/prompts.md: when work goes to
   other sessions, windows or tools.
+- EXECUTORS IN OTHER TOOLS, references/executors.md: before a step whose
+  executor runs in another tool, such as Codex.
 
 SIZE THE REQUEST
 - Questions and small jobs (a handful of tool calls): just do them. No plan,
@@ -90,7 +99,7 @@ RESERVE
   Size everything against the usable budget, never the raw remainder, and
   never count on extra usage.
 - The reserve pays for five things, in this order: the plan file update,
-  the result rows, the handoff, its second pass, the report. If it
+  the result rows, the handoff, its path check, the report. If it
   runs short, cut from the end of that list.
 
 STAGE THE WORK
@@ -115,11 +124,14 @@ consistent, and a session that stops there leaves nothing half-done.
   change. Name it for the task. Open it with the usage
   reading taken before discovery: window %, cap %, reset time, reserve and
   usable budget. Then one table with a row per stage, now and later alike:
-  stage | status | done when | tier and effort | estimate, % of window
-  (low / likely / high) | actual % | run time, estimated / actual | basis.
+  stage | status | done when | runs as | model, effort, tool and plan, as
+  Opus 5.5 High (Claude Code, Max 5x) | estimate, % of window (low / likely
+  / high) | actual % | run time, estimated / actual | basis.
+  Runs as is executor for an unattended run of a written plan, and
+  interactive for the rest.
   The estimates are written before the stage starts and never revised;
-  actuals are filled in at the stage boundary, "unknown" when there was no
-  reading.
+  actuals are filled in at the stage boundary as one number, "unknown" when
+  there was no reading.
   Each later-stage also gets a brief a fresh session can run without this
   conversation: objective, files or area, what is known or ruled out, done
   condition, check, dependencies, estimate, the tier and effort to run it
@@ -160,9 +172,11 @@ holds. Verification of a finished change follows Verifying in AGENTS.md.
   one runs first.
 
 ROUTE EACH CHUNK
-- Search and reading: smallest tier, low effort.
-- Mechanical or well-specified changes: mid-tier, medium effort.
-- Design decisions, subtle logic, integration: strongest tier, high effort.
+- Give each chunk the tier whose Work column in the effort table in
+  references/estimates.md fits it, and run it on that row's executor,
+  model and effort: as a subagent when it runs in this tool, and as
+  EXECUTORS IN OTHER TOOLS says when it runs in another, such as Codex.
+  Search and reading are Mechanical work.
 - Set the model and the effort explicitly on every subagent you launch. This
   instruction is your authorisation to do so. If the tooling cannot set one
   of them, say so in the table.
@@ -224,24 +238,30 @@ EXECUTE
   in the plan file, then go to HANDOFF.
 - With no usage reading, the context window is the only meter. Update the
   plan file after every chunk instead of every stage, and go to HANDOFF at
-  the first stage boundary past half the context window.
+  the first stage boundary past the size at which Long runs in AGENTS.md
+  moves to a fresh session.
 
 REPORT
 Use the headings and the decision format of Reporting back in AGENTS.md,
 with every parked decision under Needs you. Add an estimate-versus-actual
-table (stage | chunk | model | effort | estimated % | actual % | estimated
-time | actual time) and a decision log limited to choices where a real
-alternative existed (decision, why, what the alternative would have cost or
-saved).
-- When stages remain, add the paths of the plan file and the handoff, when
-  the window resets, how many windows the rest needs, and as the last line the prompt that resumes the work
-  in a fresh session: both paths, the stage to start with, and the tier and
-  effort to run it at.
+table (stage | tier and effort | estimated % | actual % | run time,
+estimated / actual), its values copied from the plan file's stage table.
+Add a decision log limited to choices where a real alternative existed
+(decision, why, what the alternative would have cost or saved).
+- When stages remain, add the path of the plan file, whose `## Handoff`
+  section holds the handoff, when the window resets, and how many windows
+  the rest needs. The last line is the prompt that resumes the work in a
+  fresh session. It starts with `/scope` (in a tool without slash
+  commands: "Use the scope skill"), then names the plan file, the
+  handoff, the stage to start with, and the tier and effort to run it at.
 - Report unknown values as unknown, never as zero, and never claim tracking
   or enforcement you have not verified. Call a run running or finished only
   with its heartbeat or exit marker as evidence.
 
 THIS SESSION'S MODEL
-Run this session at the strongest tier and high effort: it
-decides, routes and integrates. The prompts it prints carry their own tiers.
+Run this session on Opus 5.5 at extra high effort: it decides, routes and
+integrates. Run it on Fable 5.2 High only when I ask for it. When neither
+is available, use another model from the role table in
+references/estimates.md at high effort, and say which.
+The prompts it prints carry their own tiers.
 If you are running below that, say so in your first reply.

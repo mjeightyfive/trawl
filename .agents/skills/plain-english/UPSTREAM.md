@@ -8,3 +8,4 @@ Local changes:
 - The repository's `docs/writing.md` and this skill's own rules outrank the fetched rules, as they did when the two skills were separate.
 - When the fetch fails, the review goes on with this skill's rules and says so, instead of the upstream skill not running.
 - The upstream description's trigger "check writing style" joined this skill's description; the other triggers were already covered by "reviewing a page, note, doc".
+- Review fetches `command.md` at the recorded commit, not `main`; move the commit only after checking the overrides against the new text.

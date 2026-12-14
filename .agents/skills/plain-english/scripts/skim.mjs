@@ -98,7 +98,7 @@ function frontMatterValue(lines, key) {
  * the first sentence under it, plus the flags. Line numbers are 1-based.
  */
 export function skim(text, file = '<text>') {
-  const lines = text.split('\n');
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
   const result = { file, title: '', summary: '', opening: null, sections: [], flags: [] };
   let i = 0;
 
@@ -192,6 +192,7 @@ export function skim(text, file = '<text>') {
     if (/^\s*\|/.test(raw)) {
       // A table: show it as a table rather than as a sentence.
       if (!paragraph) paragraph = { line: lineNo, text: '(table)' };
+      scanWords(result, plainText(raw.replace(/\|/g, ' ')), lineNo);
       continue;
     }
 

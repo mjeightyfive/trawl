@@ -10,18 +10,52 @@ work, in the order to run them.
   minutes.
 - Open each prompt with its tier and the model and effort to use in each tool I
   work with, taken from the effort table in `estimates.md`, or from past plan
-  files for a tool the table lacks. Then this line: "If you can launch a
-  subagent with an explicit model and effort, run the work below in one set to
-  those; otherwise state the model and effort you are running at before you
-  start, and stop if it is below that tier."
+  files for a tool the table lacks.
+  Then this line: "State the model and effort you are running at before you
+  start, and stop if it is below that tier. This is one task: on an unrelated
+  request, write the state into the plan file, or into the progress file when
+  other streams run, and stop."
 - Then the task: the folder to work in, the rules file to read first, the plan
   and steps to run, the files it may touch, what it must leave alone while
   other sessions run, its done condition, when to stop, the report headings,
   the git commands to print, and the plan file whose stage row holds its
-  estimate. End by asking the receiving session to fill in that row's
-  actual % and run time, with its tool and plan, as CALIBRATION ROWS says.
+  estimate. Begin the task by asking the receiving session to read its usage
+  and the time before any work and write both into that row. End by asking it
+  to fill in the row's actual % and run time, with its tool and plan, as
+  CALIBRATION ROWS says.
 - Give streams that run at the same time a contract in the plan file: which
   files each owns, an append-only progress file for signals, and one stream
-  alone running the repository-wide check.
+  alone running the repository-wide check. A stream that runs while
+  others run appends its readings and actuals to the progress file, as
+  lines of its own, and never writes the plan file. Only the session that
+  owns the plan file copies them into the stage rows.
 - Prefer the tool with limits to spare. Never route work to anything billed
   per use.
+
+PLAN IN CODEX
+Use PLANNER RUNS in executors.md. Fill in the task and paths. For the
+read-only turn, replace the usual request to update the stage row with
+this brief.
+
+  Read AGENTS.md, <files> and .agents/skills/improve/references/plan-template.md.
+  Draft a plan for <task>. Return the draft and at most four open questions
+  that change the work. Recommend a default for each. Change no files.
+
+Resume the same thread with the author's answers, or say there were no
+open questions.
+
+  Check that plans/ is the only writable project directory. Stop and
+  report if access is wider. The author answered <answers>. Record the decisions in plans/NNN-slug.md
+  using the template and add its row to plans/README.md. Change only these
+  two files. After two rounds without a new decision, list the unresolved
+  point and its options for the author. Report the paths and open decisions.
+
+PLAN REVIEW
+Give a fresh Claude Code helper on Opus 5.5 High this brief once per Deep plan.
+
+  Read AGENTS.md, <plans/NNN-slug.md> and the files it names. Change no files.
+  Report at most five problems, most serious first. Name the step each
+  problem breaks and explain why. Leave the wording to the planner.
+
+Resume the planner thread with the findings. Ask Astra to decide which
+changes to make within plans/ and report its decisions.

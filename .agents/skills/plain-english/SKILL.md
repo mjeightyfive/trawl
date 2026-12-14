@@ -111,7 +111,7 @@ Review the files the user names. When they name none, ask which files to review.
    its list of regional words. It exits 1 while anything is flagged. `--flags` prints only the flags, for many
    files at once.
 3. Fetch Vercel's rules before each review, from
-   `https://raw.githubusercontent.com/vercel-labs/writing-guidelines/main/command.md`, and
+   `https://raw.githubusercontent.com/vercel-labs/writing-guidelines/11483f8b60f3a90aa396b07a3cfbc32d42741162/command.md`, and
    check the files against every rule in them, with the repository's `docs/writing.md` on top.
    When the fetch fails, skip this step and say so in the report.
 4. Report each finding as `file:line - issue -> fix`, grouped by file, and "pass" for a clean

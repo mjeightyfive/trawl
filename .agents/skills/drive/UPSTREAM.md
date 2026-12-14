@@ -22,3 +22,9 @@ Local changes:
 - Rules that repeat the Verifying policy point to it instead: what the gate and CI hold, reading the logs before asking the author, the screenshot widths, themes and folder, the empty, error and interrupted journeys, never weakening a journey, and the three rounds of fixes.
 - A project set up with `skills-setup` that wants the runner's old exception, a read of a failed CI run's log, or the direct edit to `AGENTS.md` back keeps it in its own `.agents/overwrites/drive/OVERWRITES.md`, which `init` and `update` apply.
 - The runner takes `--timeout`, keeps a status file beside each log, and answers `status` and `clean`, so a long command runs in the background and a stall shows within minutes. `references/long-commands.md` describes it, and one line in step 1 points to it.
+- A log counts as finished when its status file says the run ended, so a command that prints a line like the exit marker is not pruned while it runs. A folder named `<name>-latest.log` is left alone: the log stays in the chosen folder, with no latest pointer.
+- A run counts as live while its runner or its command is alive, so `clean` and pruning keep the log of a command whose runner was killed, and `status` prints `ORPHANED` for it. The runner never stops such a command; the agent decides.
+- Pruning is tested to delete the status file beside each log it deletes.
+- `references/long-commands.md` documents `childPid` and `ORPHANED`, and its examples use `node .agents/skills/drive/scripts/run-log.mjs`, the path from a project's root.
+- The git and gh refusal tells the agent to print every git or gh command that is not read-only, as Non-negotiable in `AGENTS.md` says, instead of inviting a remote write on the author's yes.
+- The fresh-review brief tells the reviewer never to kill a real process with a crash-type signal. On macOS, a crash report can show a pop-up.
