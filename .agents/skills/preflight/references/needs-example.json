@@ -25,6 +25,7 @@
       "pattern": "^codex usage(?: plan \\S+)?: .*5-hour window ([0-9.]+)% used",
       "fullPattern": "^codex usage(?: plan \\S+)?: .*; limit reached: \\S+$" }
   ],
+  "_model": "Use the picker for this attempt. For Claude Deep planning supply account, reading, estimateHigh and reserve as needs.md describes. Omit effort for Haiku at its default.",
   "model": { "tier": "standard", "role": "plan", "tool": "Codex", "attempt": 1, "name": "gpt-6.3-astra", "effort": "high" },
   "steps": 1,
   "run": { "unattended": true, "deadlineMinutes": 180, "idleExitMinutes": 3 },

@@ -172,12 +172,16 @@ holds. Verification of a finished change follows Verifying in AGENTS.md.
   one runs first.
 
 ROUTE EACH CHUNK
+- Use PLANNER RUNS in references/executors.md for plans in either tool.
+  Announce every Codex handoff and local model change. Use the picker's
+  effort and omit it for a default. Keep Deep execution in Claude Code,
+  including retries from attempt 3.
 - Give each chunk the tier whose Work column in the effort table in
   references/estimates.md fits it, and run it on that row's executor,
   model and effort: as a subagent when it runs in this tool, and as
   EXECUTORS IN OTHER TOOLS says when it runs in another, such as Codex.
   Search and reading are Mechanical work.
-- Set the model and the effort explicitly on every subagent you launch. This
+- Set the model and any effort the picker specifies on each subagent. This
   instruction is your authorisation to do so. If the tooling cannot set one
   of them, say so in the table.
 - Each brief states the objective, the files or area, what is already known

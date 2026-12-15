@@ -3,7 +3,7 @@
 // the table's answer when the tables give that tool no model for the slot. It reads
 // references/routing.json, which `skills-setup models` writes from the same data as those tables.
 //
-//   node pick-model.mjs --tier deep|standard|mechanical --role plan|review|execute [--tool <tool>] [--attempt <n>] [--json]
+//   node pick-model.mjs --tier deep|standard|mechanical --role plan|review|execute [--tool <tool>] [--attempt <n>] [--reading <file> --account <id> --estimate-high <percent> --reserve <percent>] [--json]
 //
 // The attempt counts tries at one step, from 1; a step that failed twice is on attempt 3. A
 // review is the one review of a Deep plan. Without --tool, the answer is the table's first choice.
@@ -18,7 +18,7 @@ export const ROUTING_TABLE = join(dirname(fileURLToPath(import.meta.url)), '..',
 export const TIERS = ['deep', 'standard', 'mechanical'];
 export const ROLES = ['plan', 'review', 'execute'];
 
-const USAGE = 'usage: node pick-model.mjs --tier deep|standard|mechanical --role plan|review|execute [--tool <tool>] [--attempt <n>] [--json]';
+const USAGE = 'usage: node pick-model.mjs --tier deep|standard|mechanical --role plan|review|execute [--tool <tool>] [--attempt <n>] [--reading <file> --account <id> --estimate-high <percent> --reserve <percent>] [--json]';
 const ROLE_NOUNS = { plan: 'planner', review: 'plan reviewer', execute: 'executor' };
 // What to do when a tier has no model for the role at all.
 const NONE = { plan: ': the plan is already written', review: '; review the work as Verifying in AGENTS.md says', execute: '' };
@@ -60,11 +60,36 @@ const latestRule = (cells) => {
   return cells.filter((cell) => cell.fromAttempt === from);
 };
 
+// The caller gets the active account independently of the reading. Reopen the
+// file on each pick so a previous account cannot authorise this launch.
+function fableFits({ reading, account, estimateHigh, reserve = 8, steps = 1 }, choice) {
+  if (!reading || typeof account !== 'string' || !account.trim() || !Number.isFinite(estimateHigh) || estimateHigh <= 0 ||
+      !Number.isFinite(reserve) || reserve < 0 || !Number.isSafeInteger(steps) || steps < 1) return false;
+  let data;
+  try {
+    data = JSON.parse(readFileSync(reading, 'utf8'));
+  } catch {
+    return false;
+  }
+  const now = Date.now();
+  function timestamp(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value)) return NaN;
+    const time = Date.parse(value);
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19) ? time : NaN;
+  }
+  const age = now - timestamp(data?.readAt);
+  if (data?.account !== account || !(age >= 0 && age <= 300_000) || data.fableWeekly?.included !== true) return false;
+  const estimate = Math.max(estimateHigh, choice.costPerStep * steps);
+  return [data.fableWeekly, data.weekly, data.fiveHour].every(window =>
+    Number.isFinite(window?.usedPercent) && window.usedPercent >= 0 &&
+    timestamp(window.resetAt) > now && window.usedPercent + estimate + reserve < 100 - 1e-12);
+}
+
 /**
  * The model for one slot of the tables, as { choice } or { refusal, use }. Throws on a tier,
  * role, tool or attempt the tables do not know, so a typo is never read as a refusal.
  */
-export function pick(table, { tier, role, tool, attempt = 1 }) {
+export function pick(table, { tier, role, tool, attempt = 1, ...evidence }) {
   const t = String(tier ?? '').toLowerCase();
   const r = String(role ?? '').toLowerCase();
   if (!TIERS.includes(t)) throw new Error(`unknown tier "${tier}"; tiers are ${TIERS.join(', ')}`);
@@ -84,7 +109,7 @@ export function pick(table, { tier, role, tool, attempt = 1 }) {
     if (use) return { choice: use };
     return { refusal: `${title(t)}: the table gives no ${ROLE_NOUNS[r]}${NONE[r]}`, use: null };
   }
-  const mine = fits.find((cell) => cell.tool === named);
+  const mine = fits.find(cell => cell.tool === named && (!cell.requiresFable || fableFits(evidence, cell)));
   if (mine) return { choice: mine };
   const later = slot.find((cell) => cell.tool === named && cell.fromAttempt > attempt);
   const earlier = slot.some((cell) => cell.tool === named && cell.fromAttempt < (use?.fromAttempt ?? 1));
@@ -99,7 +124,7 @@ export function pick(table, { tier, role, tool, attempt = 1 }) {
 
 /** The cost of one step of this choice, as a share of a week of its tool's subscription. */
 export function costLine(table, role, choice) {
-  return `${choice.costPerStep}% of a week of ${table.tools[choice.tool].subscription}, ${COST_UNITS[role]}`;
+  return `${Number(choice.costPerStep.toFixed(4)) || choice.costPerStep}% of a week of ${table.tools[choice.tool].subscription}, ${COST_UNITS[role]}`;
 }
 
 export function parsePickArgs(argv) {
@@ -115,7 +140,13 @@ export function parsePickArgs(argv) {
       if (a === '--tier') opts.tier = value();
       else if (a === '--role') opts.role = value();
       else if (a === '--tool') opts.tool = value();
-      else if (a === '--attempt') {
+      else if (a === '--account') opts.account = value();
+      else if (a === '--reading') opts.reading = value();
+      else if (a === '--estimate-high' || a === '--reserve') {
+        const raw = value();
+        if (!/^\d+(?:\.\d+)?$/.test(raw) || Number(raw) > 100) throw new Error(a + ' needs a percentage');
+        opts[a === '--reserve' ? 'reserve' : 'estimateHigh'] = Number(raw);
+      } else if (a === '--attempt') {
         const raw = value();
         if (!/^[1-9]\d*$/.test(raw)) return { error: `--attempt takes a whole number from 1, not "${raw}"` };
         opts.attempt = Number(raw);
@@ -151,13 +182,14 @@ export function runPick(table, argv, usage = USAGE) {
   }
   const c = result.choice;
   if (opts.json) {
-    const json = { ...asked, model: c.model, effort: c.effort, tool: c.tool, when: c.when, onlyWhenOut: c.onlyWhenOut, costPerStep: c.costPerStep, cost: costLine(table, asked.role, c) };
+    const json = { ...asked, model: c.model, effort: c.effort, tool: c.tool, provisional: c.provisional, score: c.score, when: c.when, onlyWhenOut: c.onlyWhenOut, costPerStep: c.costPerStep, cost: costLine(table, asked.role, c) };
     return { code: 0, stdout: JSON.stringify(json), stderr: '' };
   }
   const lines = [
     `model: ${c.model}`,
     `effort: ${(c.tool === 'Codex' && asked.role === 'plan' ? c.effort : c.effortLabel) ?? 'none: the table gives none'}`,
     `tool: ${c.tool}`,
+    ...(c.provisional ? ['score: provisional'] : []),
     ...(c.when ? [`when: ${c.when}`] : []),
     `cost per step: ${costLine(table, asked.role, c)}`,
   ];

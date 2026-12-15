@@ -50,12 +50,15 @@ Past a few steps, write the first reply as `estimates.md` says.
 
 <!-- skills:policy:task-size:end -->
 
-<!-- skills:policy:proposing-work:begin hash="fc3c2d7ab47599ef" -->
+<!-- skills:policy:proposing-work:begin hash="36f53f2d8f7d6b07" -->
 
 ## Proposing work
 
-Before a task of more than a few steps, propose its tier, the model and effort in every tool, and an estimate. Propose again when the estimate or the tool changes, and in every plan file's Status.
-The tiers are Deep, Standard and Mechanical. The rules, the effort table and the formats are in `.agents/skills/scope/references/estimates.md`; read it before the first estimate.
+The tiers are Deep, Standard and Mechanical. Before the first estimate, read the rules, effort
+table and formats in the scope skill's `references/estimates.md`. Past a few steps, propose
+tier, estimate, model and effort per tool; again on any change, and in each plan's Status. At
+every handoff to Codex and every model change, give step, model, effort and tool on one line,
+with the reason.
 
 <!-- skills:policy:proposing-work:end -->
 

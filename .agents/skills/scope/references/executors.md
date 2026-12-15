@@ -20,7 +20,23 @@ estimates.md runs in another tool.
   `[sandbox_workspace_write]`. Without them, a step that needs the
   network runs here.
 
+ANNOUNCEMENTS
+Announce each Codex handoff, even for the same model, and each local model
+change before it happens. Give the reason for a change. For example:
+
+Step 1 — gpt-6.3-astra Medium in Codex will check the inputs.
+
+Step 2 — gpt-6.3-astra Medium in Codex will generate the model tables.
+
+Step 3 — Opus 5.5 Extra High in Claude Code will plan because Codex is unavailable and Fable has no included allowance.
+
+Report a different actual model as soon as you see it. The status line covers
+unchanged local steps. For example, a local review on the same model needs no announcement.
+
 LIMITS
+Check for the codex executable on PATH before probing. When it is missing,
+use the Claude route. An installed tool with unreadable usage has unknown
+capacity. Only a confirmed full window or explicit limit proves exhaustion.
 ChatGPT Pro has a weekly window. Plus has a 5-hour and a weekly window.
 - Read the available windows with `node <scope>/scripts/codex-usage.mjs`. It asks Codex for
   the used share and reset time of each, and costs no tokens.
@@ -39,8 +55,11 @@ start the run.
   Put its answer in the needs file's `model` key, and the number of steps in
   `steps`. When the author's tool order and the picker disagree, the conflict
   goes under Needs you before the run starts. Never settle it by guessing.
-  For a fallback given only once the Pro week runs out, preflight counts one step
-  of the first choice at the role table's cost, not estimateHigh.
+  Attempts 1 and 2 use the initial route. From attempt 3 pick the retry
+  for Standard or Deep. Deep execution always stays in Claude Code.
+  Mechanical keeps its original route. Omit effort at launch and in the
+  needs file when the picker returns null. For execution, preflight checks
+  whether one step of the preferred route still fits.
 - Run preflight as UNATTENDED RUNS in SKILL.md says, with a needs file that
   lists, besides the step's own needs:
   ```json
@@ -80,9 +99,24 @@ start the run.
   list them and go on: the session that started you runs it again."
 
 PLANNER RUNS
-Use the same route and limits as for executors. Pick --role plan with
---tier standard (high) or --tier deep (xhigh). Use PLAN IN CODEX in
-prompts.md. Omit --write for the draft or use -s read-only with the CLI.
+Run the picker with --role plan and --tier standard or deep. Without
+--tool it returns the preferred route. Check LIMITS before launching it.
+An explicit --tool shows that tool's route. Use the selected model and
+effort for both launch and resume, including xhigh for Codex Extra High.
+
+If Codex is missing or full, pick --tool "Claude Code". Standard uses
+Opus 5.5 High. For Deep, pass --account <current-id> --reading <file>
+--estimate-high <percent> --reserve <percent> from a fresh Claude usage
+reading as preflight/references/needs.md describes. Check again immediately
+before launch and after any account change. Without proof of included Fable
+capacity, report the limitation and use Opus 5.5 Extra High. Never infer
+access from a plan name, model list or credits, buy usage or try a paid call.
+Use PLAN IN CLAUDE CODE in prompts.md. The same planner drafts, receives
+the answers and edits only the plan and index. Send the one Deep review
+back to that planner.
+
+In Codex use PLAN IN CODEX in prompts.md. Omit --write for the draft or
+use -s read-only with the CLI.
 Keep the exact thread ID from the launch or the CLI's thread.started
 event with --json. Use the CLI from the start if the plugin cannot return it.
 
@@ -91,7 +125,7 @@ describes. Ask the author in one round. Resume by ID through the runner
 with plans/ as the writable working directory. For example, use this
 command after the runner's -- separator.
 
-  codex exec -C <repo>/plans -s workspace-write -c approval_policy=never resume -m gpt-6.3-astra -c model_reasoning_effort=<effort> -o <temp>/plan-report.md <thread-id> - < <temp>/answers.md
+  codex exec -C <repo>/plans -s workspace-write -c approval_policy=never resume -m <model> -c model_reasoning_effort=<effort> -o <temp>/plan-report.md <thread-id> - < <temp>/answers.md
 
 Limit edits to the plan and index. Check the writable roots and the diff.
 For Deep review findings, repeat the resume command with the findings as

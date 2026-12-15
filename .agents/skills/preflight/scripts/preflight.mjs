@@ -63,7 +63,7 @@ function onPath(name) {
     if (!dir) continue;
     try {
       accessSync(join(dir, name), constants.X_OK);
-      return join(dir, name);
+      if (statSync(join(dir, name)).isFile()) return join(dir, name);
     } catch {
       // not in this folder
     }
@@ -471,6 +471,9 @@ function usageWindow(entry, usedOverride, unattended, first, fromTable) {
   return usageBudget(entry, name, used, fromTable);
 }
 
+/** A percentage as the usage line shows it: two decimals at most. Checks use the unrounded value. */
+const shownPercent = (percent) => Number(percent.toFixed(2));
+
 /** Whether used + estimate + reserve stays under 100, with `full` set when it does not. */
 function usageBudget(entry, name, used, fromTable) {
   const reserve = entry.reserve ?? 8;
@@ -480,7 +483,7 @@ function usageBudget(entry, name, used, fromTable) {
   if (estimate === undefined) return pass(`${name} ${used} % used; no estimate to compare`);
   const left = 100 - used - reserve;
   const basis = useTable ? ` (${fromTable.basis})` : '';
-  const text = `${name} ${used} % used, task needs up to ${estimate} %${basis}, ${Math.max(0, Number(left.toFixed(2)))} % left after the reserve of ${reserve} %`;
+  const text = `${name} ${used} % used, task needs up to ${shownPercent(estimate)} %${basis}, ${Math.max(0, Number(left.toFixed(2)))} % left after the reserve of ${reserve} %`;
   // Passes only when used + estimate + reserve stays under 100. The sum is not rounded, and the
   // margin only absorbs floating-point error, so 99.99 passes and 100 or 100.01 fails.
   if (used + estimate + reserve >= 100 - 1e-12) return { ...fail(text, 'wait for the window to reset, split the task, or hand it over to another account'), full: true };
@@ -492,8 +495,8 @@ function usageBudget(entry, name, used, fromTable) {
  * fallback check after all windows decides, since one full window is enough to stop that tool.
  */
 function outWindow(entry, usedOverride, unattended, first, condition) {
-  // Only one step of the first choice decides, so the task's own estimateHigh does not count here.
-  const r = usageWindow({ ...entry, estimateHigh: undefined }, usedOverride, unattended, first, condition.estimate);
+  // A plan uses its high estimate. Execution tests one step of the preferred route.
+  const r = usageWindow(condition.planning ? entry : { ...entry, estimateHigh: undefined }, usedOverride, unattended, first, condition.estimate);
   condition.readings.push(r.full);
   if (r.full === true) return pass(`${r.detail}: ${condition.tool} has run out here`);
   if (r.full === false) return pass(`${r.detail}: ${condition.tool} has room here`);
@@ -523,7 +526,7 @@ async function loadPicker() {
 function tableAnswer(entry, loaded) {
   if (loaded.error) return { error: loaded.error };
   try {
-    return loaded.picker.pick(loaded.table, { tier: entry.tier, role: entry.role, tool: entry.tool, attempt: entry.attempt ?? 1 });
+    return loaded.picker.pick(loaded.table, entry);
   } catch (e) {
     return { error: e.message };
   }
@@ -543,8 +546,8 @@ function modelCheck(entry, answer, loaded, watched) {
     const first = picker.pick(loaded.table, { tier: entry.tier, role: entry.role, attempt: entry.attempt ?? 1 }).choice;
     return fail(`${picker.describe(c)}: the role tables give it only once ${c.onlyWhenOut} has run out`, `add a usage window with "tool": "${c.onlyWhenOut}", so this probe checks it; while it has room, run ${picker.describe(first)}`);
   }
-  const once = c.onlyWhenOut ? `; only once ${c.onlyWhenOut} has run out, which the fallback check decides` : '';
-  return pass(`${picker.describe(c)}, ${c.costPerStep} % of a week per step${once}`);
+  const once = c.onlyWhenOut ? `; when ${c.onlyWhenOut} is missing or full` : '';
+  return pass(`${picker.describe(c)}, ${c.costPerStep < 0.05 ? '<0.1' : c.costPerStep.toFixed(1)} % of a week per step${once}`);
 }
 
 function runLimits(entry) {
@@ -616,17 +619,19 @@ function planChecks(needs, mode, ctx, state, usedOverride, loaded) {
   }
   if (needs.git) for (const c of gitChecks(needs.git)) add(rest, c.label, c.run);
   const m = needs.model;
-  const answer = m ? tableAnswer(m, loaded) : null;
+  const answer = m ? tableAnswer({ ...m, steps: needs.steps ?? 1 }, loaded) : null;
   const toolOf = (e) => (e.tool && loaded?.picker ? loaded.picker.toolName(loaded.table, e.tool) : null);
   // A fallback the tables give only once another tool runs out: that tool's windows decide.
   const outTool = answer?.choice?.onlyWhenOut ?? null;
-  const watched = outTool !== null && list(needs.usage).some((e) => toolOf(e) === outTool);
+  const missing = outTool === 'Codex' && !onPath('codex');
+  const watched = missing || (outTool !== null && list(needs.usage).some((e) => toolOf(e) === outTool));
+  if (missing) add(rest, 'fallback ' + m.name, () => pass('Codex executable is missing'));
   const unattended = mode === 'unattended' || needs.run?.unattended === true;
   if (m) add(rest, `model ${m.tier} ${m.role}, attempt ${m.attempt ?? 1}`, () => modelCheck(m, answer, loaded, watched));
   // The steps of a run cost at least the table's cost per step each, in the model's tool's windows.
   const cost = answer?.choice?.costPerStep;
   const fromTable = needs.steps && cost !== undefined
-    ? { tool: answer.choice.tool, percent: Number((cost * needs.steps).toFixed(1)), basis: `${needs.steps} steps × ${cost} % per step, from the role table` }
+    ? { tool: answer.choice.tool, percent: cost * needs.steps, basis: `${needs.steps} steps × ${shownPercent(cost)} % per step, from the role table` }
     : null;
   let condition = null;
   const windows = list(needs.usage);
@@ -638,11 +643,12 @@ function planChecks(needs, mode, ctx, state, usedOverride, loaded) {
     const e = { ...window, weekChecked };
     const own = fromTable && toolOf(e) === fromTable.tool ? fromTable : null;
     if (outTool && toolOf(e) === outTool) {
+      if (missing) continue;
       // The tool has run out when one more step of the first choice no longer fits, as LIMITS
       // in executors.md says: while one fits, that step goes to the first choice.
       const firstChoice = loaded.picker.pick(loaded.table, { tier: m.tier, role: m.role, attempt: m.attempt ?? 1 }).choice;
       const estimate = { tool: outTool, percent: firstChoice.costPerStep, basis: `one step of ${loaded.picker.describe(firstChoice)}, from the role table` };
-      condition ??= { tool: outTool, first: loaded.picker.describe(firstChoice), estimate, readings: [] };
+      condition ??= { tool: outTool, first: loaded.picker.describe(firstChoice), estimate, planning: m.role.toLowerCase() === 'plan', readings: [] };
       add(rest, `usage ${e.name ?? 'window'}`, () => outWindow(e, first ? usedOverride : undefined, unattended, first, condition));
       continue;
     }
@@ -711,7 +717,7 @@ const SHAPES = {
   gate: { short: 'command', fields: { command: 'string', cwd: 'string', timeoutMinutes: 'positive', allowFail: 'boolean' }, required: ['command'] },
   usage: { list: true, fields: { name: 'string', tool: 'string', usedPercent: 'percent', command: 'string', pattern: 'pattern', fullPattern: 'regex', timeoutSeconds: 'positive', estimateHigh: 'number', reserve: 'number' }, without: { usedPercent: ['command', 'timeoutSeconds', 'fullPattern'] }, needs: { fullPattern: 'command' } },
   run: { fields: { unattended: 'boolean', deadlineMinutes: 'number', idleExitMinutes: 'number' } },
-  model: { fields: { tier: 'tier', role: 'role', tool: 'string', attempt: 'count', name: 'string', effort: 'string' }, required: ['tier', 'role', 'tool', 'name'] },
+  model: { fields: { tier: 'tier', role: 'role', tool: 'string', attempt: 'count', name: 'string', effort: 'string', account: 'string', reading: 'string', estimateHigh: 'percent', reserve: 'percent' }, required: ['tier', 'role', 'tool', 'name'] },
 };
 
 const squash = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');

@@ -43,15 +43,15 @@
       "sourceType": "github"
     },
     "preflight": {
-      "commit": "cd10e4ea177d37b44a35ab15889d1127772ba885",
-      "computedHash": "0cc92dc09369bffe1476dfb8de5ea8034aed67690610c4081eab676f38cfbee1",
+      "commit": "504de3375d923ad1ebe904301db9f3b2c4435a13",
+      "computedHash": "5232e2ef3f7be39b6a7836e2d91c5794b81dfe2ac8ce20d02d5f13028951d4a2",
       "skillPath": "skills/preflight/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
     },
     "scope": {
-      "commit": "cd10e4ea177d37b44a35ab15889d1127772ba885",
-      "computedHash": "13e8756fb4fff369513fe3cffa8c06cdcc02c97386d75f11987fd52ebe0e1aae",
+      "commit": "504de3375d923ad1ebe904301db9f3b2c4435a13",
+      "computedHash": "4279d20b64fb679c375b9b174e8200dea126e25cf927acacb91668962540faf9",
       "skillPath": "skills/scope/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"

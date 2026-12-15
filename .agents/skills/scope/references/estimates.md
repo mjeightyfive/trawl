@@ -32,7 +32,7 @@ More than one task gets one row per task:
   many windows the set needs, which steps fit in this one, and the run time
   of the whole set.
 - A single task carries the same information on one line, followed by its
-  estimate: `<!-- skills:models:proposing-line:begin -->Deep — plan: gpt-6.3-astra Extra High (Codex) · Opus 5.5 High (Claude Code, to review once) · execute: Opus 5.5 High (Claude Code) · gpt-6.3-astra High (Codex, after two failed tries)<!-- skills:models:proposing-line:end -->`.
+  estimate: `<!-- skills:models:proposing-line:begin -->Deep — plan: gpt-6.3-astra High (Codex) · Fable 5.2 High (Claude Code, when Codex is missing or full and included Fable has room) · Opus 5.5 Extra High (Claude Code, when Codex is missing or full without confirmed Fable capacity) · Opus 5.5 High (Claude Code, to review once) · execute: Opus 5.5 High (Claude Code) · Opus 5.5 Extra High (Claude Code, after two failed tries)<!-- skills:models:proposing-line:end -->`.
 - A step that needs no model, such as running a gate or a commit, is listed
   as "no model".
 
@@ -41,9 +41,9 @@ The effort table. `skills-setup models` rewrites it and the line above.
 <!-- skills:models:effort-table:begin -->
 | Tier | Work | Plan with | Execute with |
 |---|---|---|---|
-| Deep | Architecture, multi-file refactor, repo audits, debugging that resists a first guess, work that is hard to undo | gpt-6.3-astra Extra High (Codex) · Opus 5.5 High (Claude Code, to review once) | Opus 5.5 High (Claude Code) · gpt-6.3-astra High (Codex, after two failed tries) |
-| Standard | Feature work against a clear spec, a contained fix, a review | gpt-6.3-astra High (Codex) | gpt-6.3-astra Medium (Codex) · Opus 5.5 Medium (Claude Code, when the Pro week runs out) |
-| Mechanical | Renames, file moves, config edits, executing an already-written plan | none: the plan is already written | gpt-6.1-terra Low (Codex) · Haiku 5.5 (Claude Code) |
+| Deep | Architecture, multi-file refactor, repo audits, debugging that resists a first guess, work that is hard to undo | gpt-6.3-astra High (Codex) · Fable 5.2 High (Claude Code, when Codex is missing or full and included Fable has room) · Opus 5.5 Extra High (Claude Code, when Codex is missing or full without confirmed Fable capacity) · Opus 5.5 High (Claude Code, to review once) | Opus 5.5 High (Claude Code) · Opus 5.5 Extra High (Claude Code, after two failed tries) |
+| Standard | Feature work against a clear spec, a contained fix, a review | gpt-6.3-astra High (Codex) · Opus 5.5 High (Claude Code, when Codex is missing or full) | gpt-6.3-astra Medium (Codex) · Opus 5.5 Medium (Claude Code, when Codex is missing or full) · gpt-6.3-astra High (Codex, after two failed tries) · Opus 5.5 High (Claude Code, after two failed tries when Codex is missing or full) |
+| Mechanical | Renames, file moves, config edits, executing an already-written plan | none: the plan is already written | gpt-6.3-astra Low (Codex) · Haiku 5.5 (Claude Code) |
 <!-- skills:models:effort-table:end -->
 
 The role table: every planner and executor, in the order to try them.
@@ -54,19 +54,24 @@ for choosing a model; an estimate is a share of the usage window, from the
 calibration rows.
 
 <!-- skills:models:role-table:begin -->
-Snapshot of 2026-12-08. Plan with the first planner whose "use when" fits, then give each step to the first executor whose "use when" fits. Score is the mean of the benchmark tests for that role, measured at high effort or above; the effort shown is the one to run. Quota is the share of one week's allowance that one successful task uses: at API prices, a week of Max 5x is worth about $785, and a week of ChatGPT Pro 5x is worth about $265.
+Snapshot of 2026-12-08. Score averages the LiveBench role score and CursorBench at the selected effort. We estimate cost using the ratio of that effort’s price to High on the same model. Default effort uses the LiveBench score and cost directly. Quota is the share of one week's allowance that one successful task uses: at API prices, a week of Max 5x is worth about $785, and a week of ChatGPT Pro 5x is worth about $265.
 
 | Role | # | Model | Tool | Use when | Score | Quota |
 |---|---|---|---|---|---|---|
-| Planner | 1 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Standard plans, and every planning discussion | 75.5, provisional | 0.7% per plan |
-| Planner | 2 | gpt-6.3-astra Extra High | Codex (ChatGPT Pro 5x) | Deep plans, which include any plan that is hard to undo or that an executor follows without judgement | 75.5, provisional | 0.7% per plan |
-| Planner | 3 | Opus 5.5 High | Claude Code (Max 5x) | A review, once, of a Deep plan Astra wrote: at most five problems | 69.7 | 1.3% per plan |
-| Executor | 1 | Opus 5.5 High | Claude Code (Max 5x) | Deep steps: work that is hard to undo | 79.8 | 1.3% per coding step |
-| Executor | 2 | gpt-6.1-terra Low | Codex (ChatGPT Pro 5x) | Small, exact steps: one file, or a clear list of requirements | 87.4 | 0.5% per coding step |
-| Executor | 3 | gpt-6.3-astra Medium | Codex (ChatGPT Pro 5x) | Steps with several parts, and long steps | 88.5, provisional | 0.6% per coding step |
-| Executor | 4 | Opus 5.5 Medium | Claude Code (Max 5x) | Every step once the Pro week runs out | 79.8 | 1.3% per coding step |
-| Executor | 5 | Haiku 5.5 | Claude Code (Max 5x) | Mechanical edits: renames, file moves, config | 70.8 | 0.2% per coding step |
-| Executor | 6 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Retry a short, hard step that failed twice | 88.5, provisional | 0.6% per coding step |
+| Planner | 1 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Deep plans | 68.81, provisional | 0.7293% per plan |
+| Planner | 2 | Fable 5.2 High | Claude Code (Max 5x) | Deep plans, when Codex is missing or full and included Fable has room | 68.65 | 1.7885% per plan |
+| Planner | 3 | Opus 5.5 Extra High | Claude Code (Max 5x) | Deep plans, when Codex is missing or full without confirmed Fable capacity | 63.22 | 2.2065% per plan |
+| Planner | 4 | Opus 5.5 High | Claude Code (Max 5x) | Deep plan review, to review once | 62.12 | 1.3057% per plan |
+| Planner | 5 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Standard plans | 68.81, provisional | 0.7293% per plan |
+| Planner | 6 | Opus 5.5 High | Claude Code (Max 5x) | Standard plans, when Codex is missing or full | 62.12 | 1.3057% per plan |
+| Executor | 1 | Opus 5.5 High | Claude Code (Max 5x) | Deep steps | 67.17 | 1.2594% per coding step |
+| Executor | 2 | Opus 5.5 Extra High | Claude Code (Max 5x) | Deep steps, after two failed tries | 68.27 | 2.1283% per coding step |
+| Executor | 3 | gpt-6.3-astra Medium | Codex (ChatGPT Pro 5x) | Standard steps | 72.48, provisional | 0.2443% per coding step |
+| Executor | 4 | Opus 5.5 Medium | Claude Code (Max 5x) | Standard steps, when Codex is missing or full | 64.92 | 0.9275% per coding step |
+| Executor | 5 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Standard steps, after two failed tries | 75.28, provisional | 0.5609% per coding step |
+| Executor | 6 | Opus 5.5 High | Claude Code (Max 5x) | Standard steps, after two failed tries when Codex is missing or full | 67.17 | 1.2594% per coding step |
+| Executor | 7 | gpt-6.3-astra Low | Codex (ChatGPT Pro 5x) | Mechanical steps | 66.48, provisional | 0.0933% per coding step |
+| Executor | 8 | Haiku 5.5 | Claude Code (Max 5x) | Mechanical steps | 70.77 | 0.192% per coding step |
 
 gpt-6.3-astra is provisional: LiveBench release 20261106 has no row for it, so its scores use the gpt-6.2-astra row with its own instruction-following score, and its quota uses that row's cost times 0.8. ChatGPT Pro 5x gives gpt-6.3-astra 3 times the usage its API price buys, so its quota is divided by 3.
 <!-- skills:models:role-table:end -->
@@ -79,29 +84,25 @@ gpt-6.3-astra is provisional: LiveBench release 20261106 has no row for it, so i
   report.
 - A helper agent that reads or searches runs on Haiku 5.5 in Claude Code, or the Mechanical
   executor elsewhere; one that reviews follows Verifying in AGENTS.md. Name the model and
-  effort on every launch: a helper left on the default runs on the session's own model.
+  effort on each launch unless the table gives no effort. For Haiku, omit effort.
 - Effort, when nothing else in this file names one: high to plan and for Deep steps, medium for Standard
   steps, and max only when the author asks. Max costs far more tokens for a small gain, as
   PLANNING says.
 
 PLANNING
-Claude Code starts GPT-6.3 Astra in Codex and relays the author's answers.
-Use High for planning discussions and Standard plans. Use Extra High for
-Deep plans, including work that is hard to undo and plans an executor
-will follow without judgement. On CursorBench, Extra High scores 64.4
-at $6.49 per task and Max scores 67.7 at $11.36. Use Max for planning
-only when the author asks.
-- Follow PLANNER RUNS in executors.md and PLAN IN CODEX in prompts.md.
-  Start read-only. Give Astra the task, files to read and plan template.
-  Ask for a draft and up to four questions with recommended defaults.
-- Ask the author all open questions in one round. Resume the same thread
-  with the answers, limiting writes to plans/. After two rounds without
-  a new decision, record each open point and its options in the plan
-  for the author to decide.
-- Check the plan and its index row against the answers and the template.
-  For a Deep plan only, start one fresh Claude Code helper on Opus 5.5
-  High with PLAN REVIEW in prompts.md. Send its findings to the same
-  Codex thread. Astra decides what to change. Check the revised file.
+Use PLANNER RUNS in executors.md and the planner prompts in prompts.md.
+Pick the model and effort for each tier. Prefer Codex when it has room.
+If Codex is missing or full, use Claude Code. Standard uses Opus 5.5 High.
+Deep uses Fable 5.2 High only with confirmed included capacity. Otherwise
+use Opus 5.5 Extra High. Max needs an explicit request.
+- Start with a read-only draft and up to four questions with recommended
+  defaults. Ask them together. Return the answers to the original planner.
+- Limit writes to the plan and index under plans/. After two rounds without
+  a new decision, list each unresolved point and its options in the plan.
+- Check both files against the answers and template. For Deep plans only,
+  use one fresh Opus 5.5 High reviewer in Claude Code, even for an Opus draft.
+  Return up to five findings to the original planner. It decides what to
+  change. Check the revised files.
 
 FIRST REPLY
 The first reply to a task of more than a few steps asks everything at once.

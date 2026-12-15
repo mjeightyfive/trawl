@@ -50,6 +50,12 @@ open questions.
   two files. After two rounds without a new decision, list the unresolved
   point and its options for the author. Report the paths and open decisions.
 
+PLAN IN CLAUDE CODE
+Use the model and effort from PLANNER RUNS. Give it the read-only brief
+above first. Ask all questions in one round. Return the answers to that
+planner and allow edits only to plans/NNN-slug.md and plans/README.md.
+After two rounds without a new decision, record the options in the plan.
+
 PLAN REVIEW
 Give a fresh Claude Code helper on Opus 5.5 High this brief once per Deep plan.
 
@@ -57,5 +63,5 @@ Give a fresh Claude Code helper on Opus 5.5 High this brief once per Deep plan.
   Report at most five problems, most serious first. Name the step each
   problem breaks and explain why. Leave the wording to the planner.
 
-Resume the planner thread with the findings. Ask Astra to decide which
-changes to make within plans/ and report its decisions.
+Send the findings to the original planner in the same thread. It decides
+which changes to make to the plan and index and reports its decisions.
