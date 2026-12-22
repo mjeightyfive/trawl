@@ -21,7 +21,7 @@ Local changes:
 - UI plans tie visual choices to existing tokens and name the patterns they will not introduce.
 - Report back spells out Needs you: each decision as a question with what it blocks, options recommended-first, each with a short pro and con.
 - Report back puts each decision's question and option names in bold, and writes every decision out in the report instead of pointing to the plan file.
-- Plans and the index carry an estimate as % of the executor's usage window, naming the plan it assumes. New tests must be seen to fail with the change undone. UI plans screenshot each width and theme and ask the author to look under Needs you.
+- Plans and the index carry an estimate as % of the executor's usage window and of its week, naming the plan it assumes. New tests must be seen to fail with the change undone. UI plans screenshot each width and theme and ask the author to look under Needs you.
 - Plans that remove a pattern add a check that stops it returning, and the DX audit flags prose rules a check could enforce.
 - The author field moves out of the frontmatter; the source line above carries it.
 - A failing step stops after three rounds of fixes, as the Verifying policy says, and `plans/` is the committed record rather than a locally excluded folder.

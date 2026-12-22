@@ -269,11 +269,11 @@ const MODEL_CELL = /^(.+?)\s+(low|medium|high|xhigh|max)\s*\((.+?),\s*(.+?)\)$/i
 const ESTIMATE_CELL = /^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/;
 const ONE_NUMBER = /^\d+(?:\.\d+)?$/;
 
-/** Minutes from "N min", "N h" or "N h N min", decimals allowed; null for anything else. */
+/** Read hours, minutes and seconds in order, allowing decimals and omitted units. */
 function minutesOf(text) {
-  const m = /^(?:(\d+(?:\.\d+)?)\s*h)?\s*(?:(\d+(?:\.\d+)?)\s*min)?$/.exec(text.trim());
-  if (!m || (m[1] === undefined && m[2] === undefined)) return null;
-  return Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0);
+  const m = /^(?:(\d+(?:\.\d+)?)\s*h\s*)?(?:(\d+(?:\.\d+)?)\s*min\s*)?(?:(\d+(?:\.\d+)?)\s*s)?$/.exec(text.trim());
+  if (!m || !m[0]) return null;
+  return Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0) + Number(m[3] ?? 0) / 60;
 }
 
 /**
@@ -338,7 +338,7 @@ export function stageSamples(markdown) {
         }
         const times = (cells[runTime] ?? '').split('/');
         const planned = times.length === 2 ? estimatedMinutesOf(times[0]) : null;
-        const spent = times.length === 2 ? minutesOf(times[1]) : null;
+        const spent = times.length === 2 ? minutesOf(times[1].trimStart().replace(/^about\s+/, '')) : null;
         if (times.length === 2 && planned !== null && spent !== null) {
           const run = (cells[runsAs] ?? '').trim().toLowerCase() === 'executor' ? 'executor' : 'interactive';
           out.timeSamples.push({ line, tool, model: modelName, actual: spent, likely: planned, run });
@@ -399,6 +399,21 @@ export function adviseTime(result, { tool, model, run = 'interactive' }) {
     return `scale time estimates by ${ratioOf(mine).toFixed(2)} (${mine.length} samples, measured)`;
   }
   return `too few time samples (${mine.length} of ${MIN_SAMPLES}): estimate run time as a guess and say so in basis`;
+}
+
+/** Both limits belong to the account, so all models on the same plan count. */
+export function adviseWeek(result, { tool, plan }) {
+  const samples = [];
+  for (const { row } of result.results) {
+    if (toolKey(row.tool) !== toolKey(tool) || planKey(row.plan) !== planKey(plan)) continue;
+    const { window_pct_before: start, window_pct_after: end, cap_pct_before: before, cap_pct_after: after } = row;
+    if (![start, end, before, after].every(isNumber) || end <= start || after < before) continue;
+    samples.push({ actual: after - before, likely: end - start });
+  }
+  if (samples.length < MIN_SAMPLES) {
+    return `too few week samples (${samples.length} of ${MIN_SAMPLES}): give week figures as a guess and say so in basis`;
+  }
+  return `week points per window point: ${ratioOf(samples).toFixed(2)} (${samples.length} samples, ${plan}, measured)`;
 }
 
 /** The printed check, as lines. */
@@ -708,6 +723,7 @@ function calibrationAdvise(file, { tool, model, plan, plans, run = 'interactive'
   }
   console.log(adviseUsage(result, { tool, model, plan }));
   console.log(adviseTime(result, { tool, model, run }));
+  console.log(adviseWeek(result, { tool, plan }));
   if (tables) console.log(`stage tables: ${tables.used} rows used, ${tables.skipped} skipped`);
 }
 
@@ -734,20 +750,29 @@ COMMANDS
       Check one row against the whole log and append it. It fills in kind and date, and
       the id of an estimate, and prints the id. A refused row leaves the log unchanged.
   calibration advise --tool <tool> --model <model> --plan <plan>
-      Print one line for usage and one for run time, such as "scale estimates by 0.74
-      (5 samples, Max 5x, measured)" or "too few samples (2 of 3): estimate as a guess and
-      say so in basis". Usage converts between plans with published multiples of Pro
+      Print three lines for usage, run time and the share of the week.
+      scale estimates by 0.74 (5 samples, Max 5x, measured)
+      scale time estimates by 1.10 (5 samples, measured)
+      week points per window point: 0.12 (5 samples, Max 5x, measured)
+      Multiply the window share by the last figure to get the week share. It uses
+      the total rise in week use divided by the total rise in window use across
+      all models on this tool and plan. With fewer than three readings it prints
+      "too few week samples (2 of 3): give week figures as a guess and say so in basis".
+      Usage converts between plans with published multiples of Pro
       (Pro 1, Max 5x 5, Max 20x 20) and is then marked scaled. Run time does not depend
       on the plan.
       --run executor times unattended executor runs apart from interactive stages, and
       --run interactive times the stages a person takes part in. The default is interactive.
       With --plans <dir>, it also reads the stage table in every .md file directly in
-      <dir>, adds its rows to the log's samples, and prints a third line, "stage tables:
+      <dir>, adds its rows to usage and time samples, and prints a fourth line, "stage tables:
       N rows used, M skipped". A row is used when its model cell reads like "Opus 5.5
       High (Claude Code, Max 5x)" and it has an estimate "low / likely / high" with an
-      actual that is one number, or run times "<estimated> / <actual>" in "N min",
-      "N h" or "N h N min". The estimated side may also be a range such as "0.5 to 6
-      min", counted at its middle. advise never needs the log file to exist.
+      actual that is one number, or run times "<estimated> / <actual>" in hours (h),
+      minutes (min) and seconds (s). A range such as "0.5 to 6 min" counts at its
+      middle for estimates only. Write measured actuals as "N min N s", including
+      "0 min 53 s" and "5 min 0 s". Use "about N min" for a rough time for a completed
+      run and "unknown" for partial or missing times. Put explanations in Basis.
+      advise never needs the log file to exist.
   calibration savings
       Report whole-task results and matched studies, as WHOLE TASKS below says. Read-only.
 
@@ -778,7 +803,8 @@ RESULT ROW, appended at the stage boundary
   from 0 to 100. duration_min is wall-clock minutes from the stage start to its
   boundary. A reading that was not taken is "unknown", never 0 and never left out.
   shared_account is true when another session ran on the account during the stage. The
-  row stays valid but out of the ratios.
+  row stays valid but out of the usage ratio. The week factor still counts it, because
+  the window and the week are both limits on the whole account.
   savings is optional and marks a whole task, as WHOLE TASKS below says. note holds
   anything else, such as what distorted a reading.
   Never write actual_pct. The check computes the actual as window_pct_after minus

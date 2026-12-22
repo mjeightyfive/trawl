@@ -19,8 +19,16 @@ exit 2. A typo can then never drop a check and let the task start.
 | `usage` | The window's used share, plus the task's `estimateHigh`, plus the `reserve`, stays under 100 %. | `name`; `tool`, the tool whose window it is, such as `"Codex"`, which `steps` needs; `estimateHigh`; `reserve`, 8 by default. The used share comes from `--usage-used`, from `command` and `pattern`, or from `usedPercent`; set only one of the last two. `pattern` is a regular expression with one group around the number. The group must capture a plain decimal, such as `40` or `40.5`; anything else counts as no match. `fullPattern`, a regular expression: when the output of `command` matches it, the window is full, whatever share it prints or `--usage-used` gives. The command then runs even with `--usage-used`, and `fullPattern` needs `command`. `timeoutSeconds` is the time limit for `command`, 120 by default, and cannot be set with `usedPercent`. As with the gate, every process the command started is stopped with it. A `command` that exits non-zero, runs past that limit or cannot start gives no reading, whatever it prints. So does a reading outside 0 to 100. `usedPercent` takes a number from 0 to 100, and `--usage-used` a plain decimal such as `40` or `40.5`. `usedPercent` is a fixed reading that goes stale, so prefer the other two. `--usage-used` sets only the first window, so each later window needs `command` and `pattern`. A window with no reading fails under `--mode unattended` or `run.unattended`, and warns otherwise. |
 | `run` | An unattended run has a hard end and an end a few minutes after its final report. | `deadlineMinutes`; `idleExitMinutes`; `unattended: true` checks it without `--mode unattended`. |
 | `sleep` | The machine will not sleep during the run. Unattended runs check it always. | `true`. |
-| `model` | The model and effort are the ones the role tables in `.agents/skills/scope/references/estimates.md` give this step. It fails, naming the table's answer, when they differ or when the tables give the tool no model for the step. When Codex is missing, its fallback needs no Codex window. Otherwise one window must be full or report an explicit limit. Planning checks the larger of the high estimate and one plan. Execution checks one step of the preferred route. Unknown usage alone cannot authorise a fallback. | `tier`: `deep`, `standard` or `mechanical`; `role`: `plan`, `review` (the one review of a Deep plan) or `execute`; `tool`, such as `"Codex"`; `attempt`, 1 by default, and 3 for a step that failed twice; `name`, such as `"gpt-6.3-astra"`; `effort`, such as `"medium"`, left out when the table gives none. `node .agents/skills/scope/scripts/pick-model.mjs` prints the answer. |
+| `model` | The model and effort are the ones the role tables in `.agents/skills/scope/references/estimates.md` give this step. It fails, naming the table's answer, when they differ, unless `authorAsked` is true, or when the tables give the tool no model for the step. When Codex is missing, its fallback needs no Codex window. Otherwise one window must be full or report an explicit limit. Planning checks the larger of the high estimate and one plan. Execution checks one step of the preferred route. Unknown usage alone cannot authorise a fallback. | `tier`: `deep`, `standard` or `mechanical`; `role`: `plan`, `review` (the one review of a Deep plan) or `execute`; `tool`, such as `"Codex"`; `attempt`, 1 by default, and 3 for a step that failed twice; `name`, such as `"gpt-6.3-astra"`; `effort`, such as `"medium"`, left out when the table gives none; `authorAsked: true` only when the author asked for this model by name. `node .agents/skills/scope/scripts/pick-model.mjs` prints the answer. |
 | `steps` | Changes the `usage` check: each window whose `tool` is the model's tool needs at least the steps times the table's cost per step. That cost is a share of a week, so in a 5-hour window it is a floor, and a larger `estimateHigh` wins. | A whole number from 1. Needs `model`, and a `usage` window with the model's `tool`. With `model`, a `model` or `usage` tool that the tables do not list is refused. |
+
+| `permissions` | What the run may run: the rules a command is checked against. Needed by `briefs`, `deletes` and `commands`. | `tool`: `claude` or `codex`; for `claude`, `allow` and `deny` (its `--allowedTools` and `--disallowedTools`) and `settings`, the settings files whose rules also apply; for `codex`, `writable` folders. `blocking.md` explains each. |
+| `briefs` | Each command a brief names runs without a prompt and stays inside the project, or is listed under `deletes` or `commands`. | `path`; `section`, the start of a heading, to read only that part. A plain string is a `path`. |
+| `deletes` | Each delete the run will make is approved by the author, and the permissions let its command run. Unattended, the key is required: `[]` says the run deletes nothing. | `path`, `why`, `step`, `command`; `approved`, the author's words. |
+| `commands` | Each command that would block the run, or that needs the author's yes, is approved and allowed; or it is forbidden, and the permissions refuse it. | `command`; `why` and `step`; `approved`, the author's words; or `forbidden: true` alone. |
+
+An unattended run needs `deletes`, `permissions` and `briefs`, and fails without them. Read
+`blocking.md` for what to look for, how to ask the author, and a worked example.
 
 For Codex on ChatGPT Pro, estimate the share of the week and put the weekly
 window first, as in `needs-example.json`. On Plus, estimate the share of
@@ -28,18 +36,22 @@ five hours and put that window first. Supply both patterns with the same
 command. Preflight checks the week on both plans and skips the 5-hour
 check when Pro reports only a week.
 
+## What if the author asks for a model by name?
+
+Set `"authorAsked": true` inside `model` only for an explicit request. Omit it
+otherwise. Any other value exits with code 2. Preflight accepts the requested
+name and effort, shows the usual table choice and checks that the tool is on
+PATH. The request needs no proof that the preferred tool has run out. It
+picks the model only: a step the tables refuse, such as Deep execution in
+Codex, still fails.
+
+Usage checks still run. When the requested model or effort differs, put the
+task's high estimate in each matching usage window's `estimateHigh`. Preflight
+uses it directly, even with `steps`. Without it, the estimate is unknown: a
+warning when attended, and a failure when unattended or when the reserve alone
+fills the window.
+
 ## How does preflight check a Deep planner?
 
-The picker and preflight read the same temporary JSON file for the current
-Claude account. Pass the active account ID separately. In the needs file,
-set `model.account`, `model.reading` (the file path), `model.estimateHigh`
-and `model.reserve`. These match `--account`, `--reading`, `--estimate-high`
-and `--reserve`. Use the largest estimated percentage across the windows.
-
-The file has `account`, `readAt`, `weekly`, `fiveHour` and `fableWeekly`.
-Each window has a numeric `usedPercent` and a future `resetAt`. Use UTC
-timestamps such as `2026-12-14T20:00:00Z`. Only a separate `fableWeekly`
-with `included: true` counts. Each window must have room for the estimate
-and reserve. Readings expire after five minutes. Refresh them before launch
-and after switching accounts. Missing or invalid evidence selects Opus
-Extra High. Credits alone never count. Keep account data out of the repo.
+When Codex is missing or full, preflight expects Opus 5.6 Extra High in
+Claude Code. Set `model.name` to `Opus 5.6` and `model.effort` to `extra-high`.

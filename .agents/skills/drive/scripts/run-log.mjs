@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run a command, keep the full output in a log, and print one line.
 //
-//   node run-log.mjs [--name <n>] [--tee] [--keep <k>] [--lines <n>] [--timeout <s>] [--] <command> [args...]
+//   node run-log.mjs [--name <n>] [--tee] [--keep <k>] [--lines <n>] [--timeout <s>] [--stdin <file>] [--] <command> [args...]
 //   node run-log.mjs status [--name <n>] [--stall <s>]
 //   node run-log.mjs clean
 //
@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
+  constants as fsConstants,
   copyFileSync,
   existsSync,
   fstatSync,
@@ -67,6 +68,7 @@ function requireDigits(raw, flag) {
 
 function parseArgs(argv) {
   let name;
+  let stdin;
   let tee = false;
   let keep = 5;
   let lineCount = 20;
@@ -80,6 +82,9 @@ function parseArgs(argv) {
     }
     if (arg === '--tee') {
       tee = true;
+    } else if (arg === '--stdin') {
+      stdin = argv[++i];
+      if (!stdin || stdin.startsWith('--')) failStart('missing value for --stdin');
     } else if (arg === '--name') {
       name = argv[++i];
       if (name === undefined) failStart('missing value for --name');
@@ -104,7 +109,7 @@ function parseArgs(argv) {
   if (name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
     failStart('invalid --name');
   }
-  return { name, tee, keep, lineCount, timeout, cmd };
+  return { name, tee, keep, lineCount, timeout, stdin, cmd };
 }
 
 function defaultName(cmd) {
@@ -482,12 +487,26 @@ function openLogs(logName) {
   };
 }
 
-function runCommand({ name, tee, keep, lineCount, timeout, cmd }) {
+function openInput(path) {
+  let fd;
+  try {
+    // A named pipe can block on open before we can check its type.
+    fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    if (!fstatSync(fd).isFile()) throw new Error('not a regular file');
+    return fd;
+  } catch (err) {
+    if (fd !== undefined) closeSync(fd);
+    failStart(`--stdin needs a readable regular file: ${path} (${err.message})`);
+  }
+}
+
+function runCommand({ name, tee, keep, lineCount, timeout, stdin, cmd }) {
   if (refusedVcs(cmd)) {
     writeSync(1, `${REFUSAL}\n`);
     process.exit(2);
   }
 
+  const input = stdin === undefined ? 'ignore' : openInput(stdin);
   const started = Date.now();
   const { dir, file, path: logPath, fd, linkMode, warning } = openLogs(name);
   if (warning) writeSync(2, `${warning}\n`);
@@ -627,7 +646,11 @@ function runCommand({ name, tee, keep, lineCount, timeout, cmd }) {
   process.on('SIGINT', () => stop('SIGINT'));
   process.on('SIGTERM', () => stop('SIGTERM'));
 
-  child = spawn(cmd[0], cmd.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  try {
+    child = spawn(cmd[0], cmd.slice(1), { stdio: [input, 'pipe', 'pipe'], detached: true });
+  } finally {
+    if (input !== 'ignore') closeSync(input);
+  }
   status.childPid = child.pid;
   writeStatus();
   if (timeout) {

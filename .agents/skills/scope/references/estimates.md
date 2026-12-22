@@ -20,19 +20,33 @@ each tier, and the role table after it says when to use each one.
 
 More than one task gets one row per task:
 
-| # | Step | Tier | Plan with | Execute with | Estimate |
-|---|---|---|---|---|---|
+| # | Step | Tier | Model and effort | % of window | % of week | Week after | Start → done | Author's part |
+|---|---|---|---|---|---|---|---|---|
 
-- The estimate is one column: the share of the usage window on my plan that
-  the step will take, low / likely / high. It comes from the usage log where
-  rows for this tool, model and plan exist, as CALIBRATION ROWS says, and is
-  marked "guess" where none do. PLAN says which plan to use.
-- Every estimate also gives a rough agent run time in hours and minutes.
-- A set of steps adds where the window stands now and when it resets, how
-  many windows the set needs, which steps fit in this one, and the run time
-  of the whole set.
-- A single task carries the same information on one line, followed by its
-  estimate: `<!-- skills:models:proposing-line:begin -->Deep — plan: gpt-6.3-astra High (Codex) · Fable 5.2 High (Claude Code, when Codex is missing or full and included Fable has room) · Opus 5.5 Extra High (Claude Code, when Codex is missing or full without confirmed Fable capacity) · Opus 5.5 High (Claude Code, to review once) · execute: Opus 5.5 High (Claude Code) · Opus 5.5 Extra High (Claude Code, after two failed tries)<!-- skills:models:proposing-line:end -->`.
+- In Model and effort, name the planner and executor. Give the tool, model
+  and effort for each.
+- Give both shares as low / likely / high percentages of the tool's limits.
+  Use the usage log for the window estimate, as CALIBRATION ROWS says.
+  Mark a figure "guess" where no rows exist. On Claude plans the window
+  lasts five hours.
+- Multiply each window figure by the week factor from `calibration advise`.
+  If the plan has only a weekly window, as on Codex with ChatGPT Pro,
+  use the tool's weekly reading and give the same share in both columns.
+- Start Week after at the current weekly reading. Add each row's likely
+  week share to the previous total. Start again at zero when the week resets.
+- Give each step's likely agent run time in hours and minutes, scaled as
+  STAGE REPORTS says. Start the clock when the set starts. Add each run time
+  and any wait for the author to get the likely finish, as in Thu 18:00 → 19:40.
+  List the author's action and wait time in Author's part. Start the next
+  dependent step when that wait and the work are done.
+- For each plan, give current usage and reset times for both window and week.
+  Say which steps fit this window, how many windows the set needs and how
+  long the agents will run in total. Add the high week shares to current use.
+  Name the first row that would pass the weekly limit before it resets.
+- A single task uses the line below. Follow it with the same facts, including
+  both share ranges, Week after, run time, clock start and finish, and any
+  wait for the author.
+  `<!-- skills:models:proposing-line:begin -->Deep — plan: gpt-6.3-astra High (Codex) · Opus 5.6 Extra High (Claude Code, when Codex is missing or full) · Opus 5.6 High (Claude Code, to review once) · execute: Opus 5.6 High (Claude Code) · Opus 5.6 Extra High (Claude Code, after two failed tries)<!-- skills:models:proposing-line:end -->`.
 - A step that needs no model, such as running a gate or a commit, is listed
   as "no model".
 
@@ -41,39 +55,37 @@ The effort table. `skills-setup models` rewrites it and the line above.
 <!-- skills:models:effort-table:begin -->
 | Tier | Work | Plan with | Execute with |
 |---|---|---|---|
-| Deep | Architecture, multi-file refactor, repo audits, debugging that resists a first guess, work that is hard to undo | gpt-6.3-astra High (Codex) · Fable 5.2 High (Claude Code, when Codex is missing or full and included Fable has room) · Opus 5.5 Extra High (Claude Code, when Codex is missing or full without confirmed Fable capacity) · Opus 5.5 High (Claude Code, to review once) | Opus 5.5 High (Claude Code) · Opus 5.5 Extra High (Claude Code, after two failed tries) |
-| Standard | Feature work against a clear spec, a contained fix, a review | gpt-6.3-astra High (Codex) · Opus 5.5 High (Claude Code, when Codex is missing or full) | gpt-6.3-astra Medium (Codex) · Opus 5.5 Medium (Claude Code, when Codex is missing or full) · gpt-6.3-astra High (Codex, after two failed tries) · Opus 5.5 High (Claude Code, after two failed tries when Codex is missing or full) |
-| Mechanical | Renames, file moves, config edits, executing an already-written plan | none: the plan is already written | gpt-6.3-astra Low (Codex) · Haiku 5.5 (Claude Code) |
+| Deep | Architecture, multi-file refactor, repo audits, debugging that resists a first guess, work that is hard to undo | gpt-6.3-astra High (Codex) · Opus 5.6 Extra High (Claude Code, when Codex is missing or full) · Opus 5.6 High (Claude Code, to review once) | Opus 5.6 High (Claude Code) · Opus 5.6 Extra High (Claude Code, after two failed tries) |
+| Standard | Feature work against a clear spec, a contained fix, a review | gpt-6.3-astra High (Codex) · Opus 5.6 High (Claude Code, when Codex is missing or full) | gpt-6.2-sol Medium (Codex) · Opus 5.6 Medium (Claude Code, when Codex is missing or full) · gpt-6.2-sol High (Codex, after two failed tries) · Opus 5.6 High (Claude Code, after two failed tries when Codex is missing or full) |
+| Mechanical | Renames, file moves, config edits, executing an already-written plan | none: the plan is already written | gpt-6.1-terra Low (Codex) · Haiku 5.5 (Claude Code) |
 <!-- skills:models:effort-table:end -->
 
 The role table: every planner and executor, in the order to try them.
 `skills-setup models` rewrites it too, with references/routing.json, which
 `node <scope skill folder>/scripts/pick-model.mjs` reads to pick the model
-for one step. Its quota is a share of the week,
-for choosing a model; an estimate is a share of the usage window, from the
-calibration rows.
+for one step. Use its weekly quota to choose a model. Use the calibration
+rows to estimate the shares of the window and week.
 
 <!-- skills:models:role-table:begin -->
-Snapshot of 2026-12-08. Score averages the LiveBench role score and CursorBench at the selected effort. We estimate cost using the ratio of that effort’s price to High on the same model. Default effort uses the LiveBench score and cost directly. Quota is the share of one week's allowance that one successful task uses: at API prices, a week of Max 5x is worth about $785, and a week of ChatGPT Pro 5x is worth about $265.
+Snapshot of 2026-12-22. Score averages the LiveBench role score and CursorBench at the selected effort. We estimate cost using the ratio of that effort’s price to High on the same model. Default effort uses the LiveBench score and cost directly. Quota is the share of one week's allowance that one successful task uses: at API prices, a week of Max 5x is worth about $785, and a week of ChatGPT Pro 5x is worth about $265.
 
 | Role | # | Model | Tool | Use when | Score | Quota |
 |---|---|---|---|---|---|---|
-| Planner | 1 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Deep plans | 68.81, provisional | 0.7293% per plan |
-| Planner | 2 | Fable 5.2 High | Claude Code (Max 5x) | Deep plans, when Codex is missing or full and included Fable has room | 68.65 | 1.7885% per plan |
-| Planner | 3 | Opus 5.5 Extra High | Claude Code (Max 5x) | Deep plans, when Codex is missing or full without confirmed Fable capacity | 63.22 | 2.2065% per plan |
-| Planner | 4 | Opus 5.5 High | Claude Code (Max 5x) | Deep plan review, to review once | 62.12 | 1.3057% per plan |
-| Planner | 5 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Standard plans | 68.81, provisional | 0.7293% per plan |
-| Planner | 6 | Opus 5.5 High | Claude Code (Max 5x) | Standard plans, when Codex is missing or full | 62.12 | 1.3057% per plan |
-| Executor | 1 | Opus 5.5 High | Claude Code (Max 5x) | Deep steps | 67.17 | 1.2594% per coding step |
-| Executor | 2 | Opus 5.5 Extra High | Claude Code (Max 5x) | Deep steps, after two failed tries | 68.27 | 2.1283% per coding step |
-| Executor | 3 | gpt-6.3-astra Medium | Codex (ChatGPT Pro 5x) | Standard steps | 72.48, provisional | 0.2443% per coding step |
-| Executor | 4 | Opus 5.5 Medium | Claude Code (Max 5x) | Standard steps, when Codex is missing or full | 64.92 | 0.9275% per coding step |
-| Executor | 5 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Standard steps, after two failed tries | 75.28, provisional | 0.5609% per coding step |
-| Executor | 6 | Opus 5.5 High | Claude Code (Max 5x) | Standard steps, after two failed tries when Codex is missing or full | 67.17 | 1.2594% per coding step |
-| Executor | 7 | gpt-6.3-astra Low | Codex (ChatGPT Pro 5x) | Mechanical steps | 66.48, provisional | 0.0933% per coding step |
-| Executor | 8 | Haiku 5.5 | Claude Code (Max 5x) | Mechanical steps | 70.77 | 0.192% per coding step |
+| Planner | 1 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Deep plans | 69.47 | 1.6585% per plan |
+| Planner | 2 | Opus 5.6 Extra High | Claude Code (Max 5x) | Deep plans, when Codex is missing or full | 71.10, without instruction following | 2.7363% per plan |
+| Planner | 3 | Opus 5.6 High | Claude Code (Max 5x) | Deep plan review, to review once | 71.15, without instruction following | 1.9249% per plan |
+| Planner | 4 | gpt-6.3-astra High | Codex (ChatGPT Pro 5x) | Standard plans | 69.47 | 1.6585% per plan |
+| Planner | 5 | Opus 5.6 High | Claude Code (Max 5x) | Standard plans, when Codex is missing or full | 71.15, without instruction following | 1.9249% per plan |
+| Executor | 1 | Opus 5.6 High | Claude Code (Max 5x) | Deep steps | 76.82, without instruction following | 3.0624% per coding step |
+| Executor | 2 | Opus 5.6 Extra High | Claude Code (Max 5x) | Deep steps, after two failed tries | 76.77, without instruction following | 4.3533% per coding step |
+| Executor | 3 | gpt-6.2-sol Medium | Codex (ChatGPT Pro 5x) | Standard steps | 68.73 | 0.7048% per coding step |
+| Executor | 4 | Opus 5.6 Medium | Claude Code (Max 5x) | Standard steps, when Codex is missing or full | 75.62, without instruction following | 2.4122% per coding step |
+| Executor | 5 | gpt-6.2-sol High | Codex (ChatGPT Pro 5x) | Standard steps, after two failed tries | 69.98 | 0.9457% per coding step |
+| Executor | 6 | Opus 5.6 High | Claude Code (Max 5x) | Standard steps, after two failed tries when Codex is missing or full | 76.82, without instruction following | 3.0624% per coding step |
+| Executor | 7 | gpt-6.1-terra Low | Codex (ChatGPT Pro 5x) | Mechanical steps | 60.06 | 0.2526% per coding step |
+| Executor | 8 | Haiku 5.5 | Claude Code (Max 5x) | Mechanical steps | 68.25 | 0.4235% per coding step |
 
-gpt-6.3-astra is provisional: LiveBench release 20261106 has no row for it, so its scores use the gpt-6.2-astra row with its own instruction-following score, and its quota uses that row's cost times 0.8. ChatGPT Pro 5x gives gpt-6.3-astra 3 times the usage its API price buys, so its quota is divided by 3.
+ChatGPT Pro 5x gives gpt-6.3-astra 3 times the usage its API price buys, so its quota is divided by 3.
 <!-- skills:models:role-table:end -->
 
 - Enforcement does not travel. Outside Claude Code there is no
@@ -92,15 +104,14 @@ gpt-6.3-astra is provisional: LiveBench release 20261106 has no row for it, so i
 PLANNING
 Use PLANNER RUNS in executors.md and the planner prompts in prompts.md.
 Pick the model and effort for each tier. Prefer Codex when it has room.
-If Codex is missing or full, use Claude Code. Standard uses Opus 5.5 High.
-Deep uses Fable 5.2 High only with confirmed included capacity. Otherwise
-use Opus 5.5 Extra High. Max needs an explicit request.
+If Codex is missing or full, use Claude Code. Standard uses Opus 5.6 High.
+Deep uses Opus 5.6 Extra High. Fable and Max need an explicit request.
 - Start with a read-only draft and up to four questions with recommended
   defaults. Ask them together. Return the answers to the original planner.
 - Limit writes to the plan and index under plans/. After two rounds without
   a new decision, list each unresolved point and its options in the plan.
 - Check both files against the answers and template. For Deep plans only,
-  use one fresh Opus 5.5 High reviewer in Claude Code, even for an Opus draft.
+  use one fresh Opus 5.6 High reviewer in Claude Code, even for an Opus draft.
   Return up to five findings to the original planner. It decides what to
   change. Check the revised files.
 
@@ -144,9 +155,9 @@ Every session watches the usage window, not only a scoped one.
 STAGE REPORTS
 The author sees progress without asking for it.
 - At each stage boundary, report one line and update the plan's status row:
-  Stage 3 of 7 done: <what is verified>. Window 42% used. Left: 4 stages,
-  about 1 h 10 min (2 interactive stages × 0.42, measured; 2 executor runs
-  at 0.5 to 6 min each). Next: <stage>.
+  Stage 3 of 7 done: <what is verified>. Window 42% used, week 51% used.
+  Left: 4 stages, about 1 h 10 min (2 interactive stages × 0.42, measured;
+  2 executor runs at 0.5 to 6 min each). Next: <stage>.
 - The time left is the sum of the remaining stages' likely run times, each
   scaled as the time line of `calibration advise` for its kind of run says,
   not the usage line "scale estimates by". A stage
@@ -187,10 +198,9 @@ it. Never assume one.
   plan ({"Claude Code": "Max 5x"}). When that has no entry for this tool,
   ask me once, offering Max 5x as the default, and save the answer there.
   Unattended, use Max 5x and say so.
-- Estimates are on the plan of the tool that runs the step, in one column.
-  A step that uses more than one tool gets one figure per role in that
-  column, each on its own tool's plan: "plan: …", "review: …" and
-  "execute: …".
+- Use each tool's plan for its estimates. When several tools share a step,
+  label the figures in each column by role, such as plan, review or execute.
+  Keep a separate weekly total for each account.
 - When the tool reports a different plan, say so in one line in the first
   reply and keep the file's. The tool's percentages are readings of the
   real limits either way.
@@ -204,14 +214,25 @@ it. Never assume one.
 - For tools without published multiples, other plans give relative sizes only.
 
 CALIBRATION ROWS
-The usage log is the stage table in this project's plan files. Each row
+The usage log records readings across projects. Stage tables in this
+project's plan files add usage and run time samples. Each stage-table row
 keeps a stage's estimate, written before the stage starts, and its actual %
 and run time, filled in at its boundary. Estimates only improve if each
 estimate is paired with what it actually cost.
 - Before estimating, run `node <scope skill folder>/scripts/calibration.mjs
   advise --tool <tool> --model <model> --plan <plan> --plans plans` and scale
-  by the factor it prints, with the basis it names.
+  the window estimate by the usage factor it prints. Give the basis it names.
+- For plans with separate window and week limits, use the week factor
+  that `advise` prints. It gives the rise in weekly usage for each percentage
+  point of window usage. It uses log readings across models on the same
+  tool and plan, including readings taken while another session shared the
+  account, because both limits belong to the whole account. With too few
+  samples, mark week figures "guess".
 - A stage without an estimate has no sample.
+- Write measured run times as `N min N s`, including `0 min 53 s` and
+  `5 min 0 s`. If a run finished and you have only a rough time, write
+  `about N min`. Use `unknown` for partial or missing times. Put explanations
+  in Basis.
 - A reading that was not taken is "unknown", never 0. Stages that ran in
   parallel, or were not re-read in between, share one actual.
 - The handoff gets an estimate and an actual of its own, so the reserve

@@ -24,7 +24,9 @@ did not create.
 
 ## What does it never cover?
 
-- A delete, except its own scratch files when the run is done, as Long runs in `AGENTS.md` says.
+- A delete, unless the author approved it before the run. Preflight lists each delete the run
+  will make, its own scratch files included, and the author answers each one, as
+  `blocking.md` says. The brief names each approved delete and the command for it.
 - Another project's folder.
 - A dotfile or a config file in the home folder.
 - The author's own data, such as photos and music.
@@ -32,4 +34,5 @@ did not create.
 ## How does a brief use it?
 
 The brief says the author approved the run in chat, cites this exception, and names each folder
-the run may write. A run that needs any other write stops and lists it under Needs you.
+the run may write and each delete the author approved. A run that needs any other write or
+delete leaves it and lists it under Needs you, and goes on with the rest.

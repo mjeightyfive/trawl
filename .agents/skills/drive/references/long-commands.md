@@ -23,6 +23,15 @@ likely run time, doubled. When the limit passes, the runner stops the command's 
 group and prints `TIMEOUT <name> after <duration> <log path>`, then the last lines of output. It
 exits with code 124. A timeout is always printed.
 
+## How do I give the command a file as standard input?
+
+Put `--stdin <file>` before the runner's `--`. The command reads the file's exact bytes.
+The runner rejects unreadable files, directories and named pipes before starting the command.
+Without `--stdin`, the command receives no input, even if you redirect input to the runner.
+
+The runner keeps the file contents out of the command header and status file. If the command
+prints any of the input, that output appears in the log.
+
 ## How do I check on it?
 
 Ask the runner at the run's estimated end, and every few minutes after:

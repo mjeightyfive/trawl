@@ -25,9 +25,17 @@
       "pattern": "^codex usage(?: plan \\S+)?: .*5-hour window ([0-9.]+)% used",
       "fullPattern": "^codex usage(?: plan \\S+)?: .*; limit reached: \\S+$" }
   ],
-  "_model": "Use the picker for this attempt. For Claude Deep planning supply account, reading, estimateHigh and reserve as needs.md describes. Omit effort for Haiku at its default.",
+  "_model": "Use the picker for this attempt. Omit effort for Haiku at its default.",
   "model": { "tier": "standard", "role": "plan", "tool": "Codex", "attempt": 1, "name": "gpt-6.3-astra", "effort": "high" },
   "steps": 1,
   "run": { "unattended": true, "deadlineMinutes": 180, "idleExitMinutes": 3 },
+  "_blocking": "An unattended run lists its deletes, its permissions and its briefs. blocking.md explains each.",
+  "permissions": { "tool": "claude", "allow": ["Bash(uv run:*)", "Bash(node \"$TMPDIR/task/clear-scratch.mjs\")"], "deny": ["Bash(git commit:*)"] },
+  "briefs": ["brief.md"],
+  "deletes": [
+    { "path": "$TMPDIR/task/scratch", "why": "the run's own scratch files", "step": "When done",
+      "command": "node \"$TMPDIR/task/clear-scratch.mjs\"", "approved": "the author's words of yes" }
+  ],
+  "commands": [{ "command": "git commit", "forbidden": true }],
   "sleep": true
 }

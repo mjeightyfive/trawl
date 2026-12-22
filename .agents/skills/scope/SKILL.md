@@ -38,7 +38,10 @@ Read each when it applies, and follow it. Sections below name them in caps.
   say so and give me the command to run myself. Its liveness checks, a
   minute after launch and a few minutes later, read the tool's status for
   the run and its latest output. That status and output are its heartbeat
-  and exit marker. Before the launch, run the preflight check from the
+  and exit marker. Before the launch, list every delete the run will make
+  and every command that would block it, ask me about each in one message,
+  and write my answers into the brief, as
+  .agents/skills/preflight/references/blocking.md says. Then run the preflight check from the
   context the run will use, and launch only when it exits 0. For a new or
   changed needs file, follow .agents/skills/preflight/SKILL.md. For one
   that passed from this context before, run only
@@ -125,7 +128,7 @@ consistent, and a session that stops there leaves nothing half-done.
   reading taken before discovery: window %, cap %, reset time, reserve and
   usable budget. Then one table with a row per stage, now and later alike:
   stage | status | done when | runs as | model, effort, tool and plan, as
-  Opus 5.5 High (Claude Code, Max 5x) | estimate, % of window (low / likely
+  Opus 5.6 High (Claude Code, Max 5x) | estimate, % of window (low / likely
   / high) | actual % | run time, estimated / actual | basis.
   Runs as is executor for an unattended run of a written plan, and
   interactive for the rest.
@@ -207,9 +210,12 @@ BUDGET
 One table in chat, one row per chunk, including coordination, validation
 and likely recovery:
 stage | now, later or parked | chunk | done when | depends on | agent |
-model | effort | % of window (low / likely / high) | confidence | basis
+model | effort | % of window (low / likely / high) | % of week (low /
+likely / high) | week after | start → done | confidence | basis
 - Derive percentages from past estimates and actuals, as CALIBRATION ROWS
-  says, and deltas measured in this session. Mark each row's basis as measured, calibrated or guess. A
+  says, and deltas measured in this session. Work out the week share,
+  week after and clock times as PROPOSING WORK in
+  references/estimates.md says. Mark each row's basis as measured, calibrated or guess. A
   guess is allowed if labelled, with a wide range.
 - Close the table with: the now-stages total, the reserve, the usable
   budget, the headroom left after the now-stages, the later-stages total,
@@ -263,7 +269,7 @@ Add a decision log limited to choices where a real alternative existed
   with its heartbeat or exit marker as evidence.
 
 THIS SESSION'S MODEL
-Run this session on Opus 5.5 at extra high effort: it decides, routes and
+Run this session on Opus 5.6 at extra high effort: it decides, routes and
 integrates. Run it on Fable 5.2 High only when I ask for it. When neither
 is available, use another model from the role table in
 references/estimates.md at high effort, and say which.

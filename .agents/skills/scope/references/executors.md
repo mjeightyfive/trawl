@@ -14,7 +14,7 @@ estimates.md runs in another tool.
 - The role table still decides who runs a step. Codex can reach the
   network, so a step does not stay here only because it needs it. Codex
   searches the web with its built-in search tool. A run started with
-  --write can also install and download, because its shell has network
+  -s workspace-write can also install and download, because its shell has network
   access. Both need two settings in `~/.codex/config.toml`:
   `web_search = "live"`, and `network_access = true` under
   `[sandbox_workspace_write]`. Without them, a step that needs the
@@ -24,11 +24,11 @@ ANNOUNCEMENTS
 Announce each Codex handoff, even for the same model, and each local model
 change before it happens. Give the reason for a change. For example:
 
-Step 1 — gpt-6.3-astra Medium in Codex will check the inputs.
+Step 1 — gpt-6.2-sol Medium in Codex will check the inputs.
 
-Step 2 — gpt-6.3-astra Medium in Codex will generate the model tables.
+Step 2 — gpt-6.2-sol Medium in Codex will generate the model tables.
 
-Step 3 — Opus 5.5 Extra High in Claude Code will plan because Codex is unavailable and Fable has no included allowance.
+Step 3 — Opus 5.6 Extra High in Claude Code will plan because Codex is unavailable.
 
 Report a different actual model as soon as you see it. The status line covers
 unchanged local steps. For example, a local review on the same model needs no announcement.
@@ -67,8 +67,11 @@ start the run.
     "tools": [{ "name": "codex", "install": "npm install -g @openai/codex" }],
     "run": { "unattended": true, "deadlineMinutes": 30, "idleExitMinutes": 3 },
     "model": { "tier": "standard", "role": "execute", "tool": "Codex",
-               "attempt": 1, "name": "gpt-6.3-astra", "effort": "medium" },
+               "attempt": 1, "name": "gpt-6.2-sol", "effort": "medium" },
     "steps": 1,
+    "permissions": { "tool": "codex", "writable": [] },
+    "briefs": ["<temp>/prompt.md"],
+    "deletes": [],
     "usage": [
       { "name": "Codex weekly window", "tool": "Codex", "estimateHigh": 3,
         "command": "node <scope>/scripts/codex-usage.mjs",
@@ -81,22 +84,61 @@ start the run.
     ]
   }
   ```
+  List under deletes what the step will delete, and name the brief in
+  briefs, as .agents/skills/preflight/references/blocking.md says. Codex cannot write
+  .git or outside its writable folders, so a git write or an outside delete
+  stays here, after the run. Ask me about each item preflight lists before
+  the launch, and write my answers into the brief.
   Put the step's own high estimate for each window in estimateHigh, and
   the run's time limit in deadlineMinutes. On Pro keep the week first.
   On Plus put the 5-hour window first. Pass that first reading to
   --usage-used. A `codex` known only as an alias fails the tools check.
 - Write the first reading into the stage row as its before value, and note
-  `git status --short` and `git rev-parse --short HEAD`.
+  the starting revision and changes with the baseline command below.
 - Write the prompt to prompt.md in the task's temp folder, as PROMPTS FOR
   OTHER SESSIONS says: the tier line, the plan file and the steps to run,
   the files it may touch, its done check, when to stop, and "Do not commit,
   stage, switch branches or push."
-- Add two lines for Codex's sandbox, which can block git's file system
-  monitor, process lookup and servers on localhost:
+  Replace the sentence asking Codex to state its model and effort with
+  these two. "The command that started you sets the model and effort. The
+  session that started you checks both in Codex's session files, so do
+  not stop to confirm them."
+  Codex cannot see its model's name, so the usual line makes it stop
+  before any work.
+- Add three lines for Codex's sandbox and the fresh review.
   "Run every git command as git -c core.fsmonitor=false, so a monitor
-  error does not read as a change." and "When the full test suite fails
-  only on tests the sandbox blocks, such as process lookup or localhost,
-  list them and go on: the session that started you runs it again."
+  error does not read as a change."
+  "When the full test suite fails only on tests the sandbox blocks,
+  such as process lookup or localhost, list them and go on: the session
+  that started you runs it again."
+  "Do not start sub-agents, and leave the fresh review that AGENTS.md
+  asks for to the session that started you: it runs one on another model
+  family."
+
+Before each launch, retry or resume, run the checker from the repository
+root. Give each turn its own temporary folder outside the checkout.
+Use that folder for <temp> in the baseline, runner and check commands.
+The runner reads the brief from --stdin. The final - tells Codex to read
+it from standard input.
+
+```bash
+node <scope>/scripts/check-executor.mjs baseline --baseline <temp>/before.json --model <model> --effort <effort> --sandbox workspace-write --cwd <repo> --allow <path>
+```
+
+Use the picker's model and lower-case effort. Match --cwd and --sandbox to
+the command below. Repeat --allow for each repository-relative file or
+directory. End a directory with / to include its contents. With no --allow,
+no changes are permitted. For a draft use read-only and omit --allow.
+For each resume use this baseline instead.
+
+```bash
+node <scope>/scripts/check-executor.mjs baseline --baseline <temp>/before.json --thread <thread-id> --model <model> --effort <effort> --sandbox workspace-write --cwd <repo>/plans --allow plans/<plan>.md --allow plans/README.md
+```
+
+The baseline saves HEAD, the index and fingerprints of changed and untracked
+files. Only a resume takes --thread. It also records the end of the existing
+session under CODEX_HOME (default ~/.codex) and checks the prior turn ended.
+Continue only after saved (exit 0). Use a new file each time.
 
 PLANNER RUNS
 Run the picker with --role plan and --tier standard or deep. Without
@@ -105,78 +147,85 @@ An explicit --tool shows that tool's route. Use the selected model and
 effort for both launch and resume, including xhigh for Codex Extra High.
 
 If Codex is missing or full, pick --tool "Claude Code". Standard uses
-Opus 5.5 High. For Deep, pass --account <current-id> --reading <file>
---estimate-high <percent> --reserve <percent> from a fresh Claude usage
-reading as preflight/references/needs.md describes. Check again immediately
-before launch and after any account change. Without proof of included Fable
-capacity, report the limitation and use Opus 5.5 Extra High. Never infer
-access from a plan name, model list or credits, buy usage or try a paid call.
+Opus 5.6 High and Deep uses Opus 5.6 Extra High. Use Fable 5.2 only
+when the author asks for it by name. Then set model.authorAsked to true
+in the preflight needs file.
 Use PLAN IN CLAUDE CODE in prompts.md. The same planner drafts, receives
 the answers and edits only the plan and index. Send the one Deep review
 back to that planner.
 
-In Codex use PLAN IN CODEX in prompts.md. Omit --write for the draft or
-use -s read-only with the CLI.
-Keep the exact thread ID from the launch or the CLI's thread.started
-event with --json. Use the CLI from the start if the plugin cannot return it.
+In Codex use PLAN IN CODEX in prompts.md. Start the read-only draft
+through the runner.
 
-Read the draft and questions from the completed turn as AFTER THE RUN
-describes. Ask the author in one round. Resume by ID through the runner
-with plans/ as the writable working directory. For example, use this
-command after the runner's -- separator.
+```bash
+node <drive>/scripts/run-log.mjs --timeout 1800 --name codex-plan-draft --stdin <temp>/prompt.md -- codex exec --json -m <model> -c model_reasoning_effort=<effort> -c approval_policy=never -s read-only -C <repo> -o <temp>/draft.md -
+```
 
-  codex exec -C <repo>/plans -s workspace-write -c approval_policy=never resume -m <model> -c model_reasoning_effort=<effort> -o <temp>/plan-report.md <thread-id> - < <temp>/answers.md
+Check the draft as AFTER THE RUN says. Keep its thread ID. Read the
+questions and ask the author in one round. Save the resume prompt with
+the answers in <temp>/answers.md. Take the resume baseline and resume
+the same thread by ID.
 
-Limit edits to the plan and index. Check the writable roots and the diff.
-For Deep review findings, repeat the resume command with the findings as
-input. Read each turn's own -o report or matching task_complete event,
-then check the plan and index in Claude Code.
+```bash
+node <drive>/scripts/run-log.mjs --timeout 1800 --name codex-plan-write --stdin <temp>/answers.md -- codex exec -C <repo>/plans -s workspace-write -c approval_policy=never resume -m <model> -c model_reasoning_effort=<effort> --json -o <temp>/plan-report.md <thread-id> -
+```
+
+For both resumes, only plans/ may be writable in the project. Limit edits
+to the plan and index. After each turn, follow AFTER THE RUN and inspect
+the plan and index in Claude Code.
+
+To send review findings, save the brief in <temp>/findings.md and take
+a fresh resume baseline with the same thread ID.
+
+```bash
+node <drive>/scripts/run-log.mjs --timeout 1800 --name codex-plan-review --stdin <temp>/findings.md -- codex exec -C <repo>/plans -s workspace-write -c approval_policy=never resume -m <model> -c model_reasoning_effort=<effort> --json -o <temp>/review-report.md <thread-id> -
+```
 
 THE RUN
-Start Codex from this chat, by the first route this session has. Take the
-model and the effort from the picker, the effort in lower case: low, medium,
-high or xhigh.
-- The Codex plugin for Claude Code. When the agent list has
-  codex:codex-rescue, start that agent with this prompt:
-  `--write --wait --cwd <repo> --model <model> --effort <effort> Read <temp>/prompt.md and follow it.`
-  --write gives Codex write access; without it the run is read-only.
-  --cwd is the absolute path of the repository the plan works in. Without
-  it Codex runs in this session's folder, and reads the wrong files when
-  the plan is in another repository.
-  --wait only asks for a run in the foreground. The agent's Bash call can
-  still move to the background after about three minutes. The agent then
-  answers before Codex ends, with words such as "not finished". That
-  answer is not Codex's report: wait for Codex as AFTER THE RUN says,
-  before checking anything. Leave the plugin's review gate off: it spends
-  the Codex allowance on every stop.
-- The Codex CLI. Without the plugin, start Codex through the runner, with
-  the tool's background feature:
-  ```bash
-  node <drive>/scripts/run-log.mjs --timeout 1800 --name codex-step-3 -- codex exec -m <model> -c model_reasoning_effort=<effort> -c approval_policy=never -s workspace-write -C <repo> -o <temp>/codex-step-3.md "Read <temp>/prompt.md and follow it."
-  ```
-  Set --timeout to twice the likely run time, and to 1800 until the
-  executor's run time is measured. Check on it as long-commands.md in the
-  drive skill says. Codex's report is in the -o file.
-- Never add --dangerously-bypass-approvals-and-sandbox, and never ask for a
-  sandbox wider than workspace-write.
+Start every Codex step and retry from this chat through the runner with
+the tool's background feature. Use the absolute repository path, the
+picker's model and lower-case effort, and a separate report for each run.
+
+```bash
+node <drive>/scripts/run-log.mjs --timeout 1800 --name codex-step-3 --stdin <temp>/prompt.md -- codex exec --json -m <model> -c model_reasoning_effort=<effort> -c approval_policy=never -s workspace-write -C <repo> -o <temp>/codex-step-3.md -
+```
+
+Set --timeout to twice the likely run time, or 1800 seconds until measured.
+Watch the run as long-commands.md in the drive skill says. Never add
+--dangerously-bypass-approvals-and-sandbox or request a sandbox wider
+than workspace-write.
 
 AFTER THE RUN
-Check the work here as if a stranger wrote it.
-- First make sure Codex has ended: the run's log, the newest file under
-  ~/.codex/sessions/YYYY/MM/DD/, has an event_msg line of type
-  task_complete. Until it has, Codex may still be editing files.
-- When the agent answered before that line was written, wait for it in a
-  shell command run in the background, with a deadline of 30 minutes or
-  the run's own. Past the deadline, report the run as unfinished and stop
-  there, since Codex may still be editing files.
-- Codex's final report is that line's payload.last_agent_message. Read it
-  there when the agent answered early; with codex exec it is also in the
-  -o file.
-- The same log has a turn_context line naming the model, effort and sandbox_policy Codex
-  really used. A run on any other model is reported, and its work is
-  checked as that model's.
-- `git rev-parse --short HEAD` is unchanged, and `git status --short` shows
-  only the step's paths beside the ones dirty before the run.
+Check every turn from the repository root. Use the unique timestamped
+log path the runner printed. Keep the adjacent .status.json file in place.
+Never use a shared log pointer.
+
+```bash
+node <scope>/scripts/check-executor.mjs check --baseline <temp>/before.json --log <run.log>
+```
+
+The checker reads the top-level thread.started event in that log and
+compares it with --thread on a resume. It finds the session by ID across
+dates. It matches the new task_started ID to turn_context and task_complete,
+checks permissions and compares the final report with the CLI event.
+It finds each sub-agent's session file and checks its own model, effort
+and permissions. It skips the history copied from the parent.
+Keep the -o file separately. The checker prints one line.
+
+- complete (0) gives the thread ID and turn ID. Read this turn's -o report,
+  inspect the diff and run the independent checks below.
+- running (1) means wait and check again within the original deadline
+  of 30 minutes or the run's own. At expiry report unfinished and stop.
+- failed (2) gives a command or turn failure or a mismatch. Report the
+  actual model, effort or permissions and apply the retry order below
+  only when safe.
+- unexpected change (3) means HEAD, staging or a path outside the
+  allowance changed. Stop and inspect it.
+- unknown (4) means evidence is missing, inconsistent or unfamiliar.
+  Stop and investigate before accepting any work.
+
+Never start a replacement while the original command may still edit files.
+
 - Run the gate here, outside Codex's sandbox, then the fresh review that
   Verifying in AGENTS.md asks for, on a model of another family than the
   executor's.
