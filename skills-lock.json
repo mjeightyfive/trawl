@@ -8,22 +8,22 @@
       "sourceType": "github"
     },
     "drive": {
-      "commit": "6fcb87cec1a9b05a117689ba6e0015f7d2020320",
-      "computedHash": "6db81f0fee266da481570bfd7fdda13cf76628544b2e4408f1b8e3446c987015",
+      "commit": "8274f9e99f2fcb9c09bc83447f0471d9184ed859",
+      "computedHash": "890f3b23b2c3f694f07213b29dd9e1a6db11ab01c3a4186e33fb3b6513047306",
       "skillPath": "skills/drive/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
     },
     "explore": {
-      "commit": "3d64cc06214f1fa721393f11235467ba2dae46da",
-      "computedHash": "8d11a944a0b95abfa3ae7bbaa164ac6ed58f37a2d7f7effba594657f562b80fb",
+      "commit": "8274f9e99f2fcb9c09bc83447f0471d9184ed859",
+      "computedHash": "5d0e7f5e1dc62d249dcc92c6be457e3785d152caf93e4e2ca25acfd85999cf44",
       "skillPath": "skills/explore/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
     },
     "improve": {
-      "commit": "72f3568bdea17026fb416b08ae6e4290fb41f092",
-      "computedHash": "439f6b181bc5ca159892f61f59a90477361236d947c9b4af856c57e59fc3b731",
+      "commit": "8274f9e99f2fcb9c09bc83447f0471d9184ed859",
+      "computedHash": "55f68266b2015002200ff7a6e4ca57e17956483d514edc25c3fda00e7adf2b11",
       "skillPath": "skills/improve/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
@@ -43,15 +43,15 @@
       "sourceType": "github"
     },
     "preflight": {
-      "commit": "72f3568bdea17026fb416b08ae6e4290fb41f092",
-      "computedHash": "61d03e2e423aaa3ff19f76272d7cad0db83736cc07da253517a76114b0d20f8a",
+      "commit": "8274f9e99f2fcb9c09bc83447f0471d9184ed859",
+      "computedHash": "2c877e653f9d5f85b964cebbdb811e8d014d0289635ab16d924bd0a34ca2160d",
       "skillPath": "skills/preflight/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"
     },
     "scope": {
-      "commit": "72f3568bdea17026fb416b08ae6e4290fb41f092",
-      "computedHash": "df59a0c61ef457427019c5dcaa9bd13652a72e2fdef152bcbd330761bab91daa",
+      "commit": "8274f9e99f2fcb9c09bc83447f0471d9184ed859",
+      "computedHash": "a26ea5d516c6c19aa520ee50c3b642c0c3d08e3f2016ecd43f819120ca0e4651",
       "skillPath": "skills/scope/SKILL.md",
       "source": "mjeightyfive/skills",
       "sourceType": "github"

@@ -28,7 +28,7 @@ Step 1 — gpt-6.2-sol Medium in Codex will check the inputs.
 
 Step 2 — gpt-6.2-sol Medium in Codex will generate the model tables.
 
-Step 3 — Opus 5.6 Extra High in Claude Code will plan because Codex is unavailable.
+Step 3 — Opus 5.6 Medium in Claude Code will build because Codex is full.
 
 Report a different actual model as soon as you see it. The status line covers
 unchanged local steps. For example, a local review on the same model needs no announcement.
@@ -56,8 +56,8 @@ start the run.
   `steps`. When the author's tool order and the picker disagree, the conflict
   goes under Needs you before the run starts. Never settle it by guessing.
   Attempts 1 and 2 use the initial route. From attempt 3 pick the retry
-  for Standard or Deep. Deep execution always stays in Claude Code.
-  Mechanical keeps its original route. Omit effort at launch and in the
+  for Standard. Deep execution always stays in Claude Code.
+  Deep and Mechanical keep their original route. Omit effort at launch and in the
   needs file when the picker returns null. For execution, preflight checks
   whether one step of the preferred route still fits.
 - Run preflight as UNATTENDED RUNS in SKILL.md says, with a needs file that
@@ -142,14 +142,13 @@ Continue only after saved (exit 0). Use a new file each time.
 
 PLANNER RUNS
 Run the picker with --role plan and --tier standard or deep. Without
---tool it returns the preferred route. Check LIMITS before launching it.
-An explicit --tool shows that tool's route. Use the selected model and
-effort for both launch and resume, including xhigh for Codex Extra High.
+--tool it returns the preferred route, Opus 5.6 High in Claude Code. With
+--tool Codex it returns Astra, which plans only when the author asks for
+it by name. Check LIMITS before launching it. Use the selected model and
+effort for both launch and resume.
 
-If Codex is missing or full, pick --tool "Claude Code". Standard uses
-Opus 5.6 High and Deep uses Opus 5.6 Extra High. Use Fable 5.2 only
-when the author asks for it by name. Then set model.authorAsked to true
-in the preflight needs file.
+Use Fable 5.2 only when the author asks for it by name too. For either
+model, then set model.authorAsked to true in the preflight needs file.
 Use PLAN IN CLAUDE CODE in prompts.md. The same planner drafts, receives
 the answers and edits only the plan and index. Send the one Deep review
 back to that planner.
@@ -233,4 +232,5 @@ Never start a replacement while the original command may still edit files.
   window, run time, tool Codex, the model, subscription and run type.
 - A step that fails its check goes back once to the same executor, with the
   failure. After two failed tries it goes to the retry row of the role
-  table.
+  table. Deep has no retry row: start a fresh Opus 5.6 High agent with the
+  brief and both failures.

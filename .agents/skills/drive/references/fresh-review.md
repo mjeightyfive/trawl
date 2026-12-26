@@ -17,6 +17,10 @@ one. It says which model reviews which change, and what its brief holds.
 
 ## What the brief holds
 
+- The author's own messages for this task, word for word. The reviewer first says whether the
+  author asked for each new app, background job, hook, setting or command, or chose it from
+  options. One they did not ask for or choose blocks the change, unless an unattended run lists
+  it for their review.
 - The diff of the task's own paths, new files included, and the criteria. Never the worker's
   conclusion.
 - The `REVIEW.md` items whose trigger the diff matches.
@@ -30,3 +34,8 @@ one. It says which model reviews which change, and what its brief holds.
   To test how a caller handles such a crash, have the command exit with the code a shell gives
   for it: 128 plus the signal's number. Check first that nothing turns that code back into a
   signal.
+
+## When two agents disagree
+
+Settle whether something works by a run, such as a test, a benchmark or a screenshot. Write its
+expected result down first. Never settle it by a third opinion.

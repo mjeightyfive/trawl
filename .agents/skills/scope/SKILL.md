@@ -269,7 +269,7 @@ Add a decision log limited to choices where a real alternative existed
   with its heartbeat or exit marker as evidence.
 
 THIS SESSION'S MODEL
-Run this session on Opus 5.6 at extra high effort: it decides, routes and
+Run this session on Opus 5.6 at high effort: it decides, routes and
 integrates. Run it on Fable 5.2 High only when I ask for it. When neither
 is available, use another model from the role table in
 references/estimates.md at high effort, and say which.

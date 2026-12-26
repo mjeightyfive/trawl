@@ -16,8 +16,7 @@ TERMS
   that the Long runs section of AGENTS.md sets.
 - Tiers are Mechanical, Standard and Deep, as the effort table in
   `.agents/skills/scope/references/estimates.md` names them.
-- Keep clones, patches and screenshots in explore/<task>/ in the tool's
-  scratchpad, or in $TMPDIR/<task>/ if the tool has no scratchpad.
+- Keep clones, patches and screenshots in ~/Dev/scratch/<project>/<task>/.
 
 Before any work:
 - Read plans/experiments.md in the project. If it is missing, create it with

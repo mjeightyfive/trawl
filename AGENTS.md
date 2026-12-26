@@ -26,7 +26,7 @@ that reads this file — Claude Code, Cursor, Grok, Codex and anything else poin
    and running tests, linting, type checks, builds and dev servers need no approval. Do not
    hand back unverified work, and do not ask for output that the agent could have got itself.
 
-<!-- skills:policy:task-size:begin hash="bde57c6a77d321f7" -->
+<!-- skills:policy:task-size:begin hash="65330f4b2e18d2f3" -->
 
 ## Working by task size
 
@@ -41,6 +41,8 @@ Match the path to the size of the request.
 | A choice between approaches | Propose `/explore`. |
 | Nothing to check the work with | Propose the verification toolset first, as Verifying says. |
 | An audit or a backlog | Propose `/improve`. |
+
+Before the first edit, say in one plain sentence what you will make, where it runs and what changes for the author. If it adds a part they did not name (an app, background job, hook, setting or command), or their words fit two results, first offer options with a pro and a con each, in a multiple-choice prompt or under Needs you. Include one that uses what exists, and recommend the one that adds least, or say why not. Ask before the work starts, never halfway.
 
 Every path ends at the gate, at the app driver when the change shows in the running app, and at the fresh review that Verifying asks for.
 
@@ -62,17 +64,25 @@ with the reason.
 
 <!-- skills:policy:proposing-work:end -->
 
-<!-- skills:policy:long-runs:begin hash="58dd437a1c810f4c" -->
+<!-- skills:policy:long-runs:begin hash="d6c584f51e1c10f4" -->
 
 ## Long runs
 
-Keep going until the named finish line. Stop only when blocked, at a stop the author, a plan, or a skill has named, or when more exploring or debugging would not change what happens next. Then say what was tried and what would change it. Run read-only commands, git and gh included, without asking. Print destructive steps. Print a command that writes to a remote or a service with one line on what it does, and run it only on the author's yes. Keep the task list in a file in the repo so a later session can resume it. Put working files in the tool's scratchpad or `$TMPDIR/<task>/`, delete them when done, except a file Needs you points the author to, whose delete command goes in the report, and keep lasting results in project files.
+The author may leave at any moment, so work to the finish line as if nobody can click. Details: `.agents/skills/preflight/references/handle-leave-stop.md`.
+
+- **Handle** what can be undone in the project or scratch, and list it for review.
+- **Leave** what needs the author's yes, click, sign-in or taste: list it under Needs you and do the rest.
+- **Stop** only when all that is left waits on the author, when going on could lose data or money or waste most of the work, at a named stop, or when more exploring changes nothing.
+
+Run read-only commands, git and gh included, without asking. Keep the task list in a repo file for a later session.
+
+Working files go in `~/Dev/scratch/<project>/<task>/`, lasting results in the project. Delete your task folder once the work is checked, except files the author must look at. Delete nothing else but project files the change removes and git can bring back.
 
 Before a job of more than a few steps, its high estimate must fit what is left of the window minus the handoff reserve, as WINDOW in `.agents/skills/scope/references/estimates.md` says.
 
 One task per session: a long context is re-read on every call. On an unrelated request, past about 150k tokens, or after 4 hours of activity, write the state into the plan file and continue in a fresh session. Give a helper agent only a review or an independent chunk that is quick to brief and either large or cheaper on a smaller model, and name its model: Haiku 5.5 to read and search. Keep decisions and edits to shared files in one place.
 
-No unattended run before `/preflight` passes.
+Past a few steps, follow `.agents/skills/preflight/SKILL.md` first and say whether the author can leave.
 
 Log your own work through `run-log.mjs` first, and report stalls and stages as `estimates.md` says. Propose a command for an ask that repeats.
 
@@ -97,30 +107,30 @@ command has no comments, because zsh may not skip a pasted `#`; explain above it
 
 <!-- skills:policy:command-prompts:end -->
 
-<!-- skills:policy:verifying:begin hash="c0415b448f6888e9" -->
+<!-- skills:policy:verifying:begin hash="13b7fd8931ff8457" -->
 
 ## Verifying
 
 A check counts only if it could have failed. Spend tokens on checks that print a short pass or fail, and stop once the checks that cover the change pass. Run the gate, tests, type checks, builds and installs as `node .agents/skills/drive/scripts/run-log.mjs -- <command>`. It prints one line with a log path, and on a failure the last 20 lines; `--lines <n>` changes the number.
 
-- **Gate first.** The repository has one command that runs every fast check: lint, types, unit tests, build. When it has no gate or no app driver, or the project is new, propose the verification toolset before feature work: what runs locally (the gate, and an app driver that launches the app and walks its journeys) and what is left to CI (cross-browser runs, long end-to-end suites, load tests). Give the options under Needs you; the author decides case by case. Set it up once, then run it after each change until it passes, for at most three rounds of fixes: a check still failing after the third stops the loop and goes under Needs you with what was tried. `/drive` builds the driver.
+- **Gate first.** The repository has one command that runs every fast check: lint, types, unit tests, build. When it has no gate or no app driver, or the project is new, propose the verification toolset before feature work: what runs locally (the gate, and an app driver that launches the app and walks its journeys) and what is left to CI (cross-browser runs, long end-to-end suites, load tests). Set it up once, then run it after each change until it passes, for at most three rounds of fixes: a check still failing after the third stops the loop and goes under Needs you with what was tried. `/drive` builds the driver.
 - A new test counts once it has been seen to fail with the change undone. A test that passes either way checks nothing; delete it rather than report it.
 - A test asserts what a user or caller observes. One that breaks when only internals change is rewritten against the outcome or deleted.
 - Journeys cover the empty, error and interrupted states as well as the happy path.
 - Pick the test by the change. A user flow gets a driver journey. An invariant, a round trip, an idempotent action or an optimised path gets a property test from the language's generator library. A rewrite or migration gets a differential test against the old code, with irrelevant differences normalised and approved ones listed. While fixing, run the narrowest check that covers the change first, such as one test file or one package, and the full gate last.
 - A flaky test is fixed at its cause. Never skip it, add a sleep or retry it until it passes; when the cause cannot be found, delete it and say why under Found.
 - A change never loosens the check that judges it to reach green: no changed expected value, disabled rule, grown baseline or relaxed gate config. A test rewritten or deleted under the lines above, or a baseline shrinking as fixes land, is named under Changed with the reason.
-- Every change is checked by a fresh agent given the diff of the task's own paths, new files included, and the criteria, never the worker's conclusion, whatever its size: one changed line of logic counts. It tries to break the change by running it on real inputs. Read `.agents/skills/drive/references/fresh-review.md` to pick its model and write its brief, and to see when a mechanical change may skip it. When two agents disagree about whether something works, settle it by a run — a test, a benchmark, a screenshot — whose expected result is written down first, never by a third opinion.
+- Every change is checked by a fresh agent given the diff of the task's own paths, new files included, and the criteria, never the worker's conclusion, whatever its size: one changed line of logic counts. It tries to break the change by running it on real inputs. Read `.agents/skills/drive/references/fresh-review.md` to pick its model and write its brief, and to see when a mechanical change may skip it.
 - Use the repository's own checks, its `verify-<app>` skill included, before improvising one, and turn anything done by hand twice into a script. Before asking the author for output, rerun the command through the runner, or reproduce it with the driver, and read the log.
 - A correction from the author fixes the case at hand. When the same correction comes a second time, turn it into a check in the same session — architecture, a type, a lint rule whose error names the fix, a test, or a driver journey. Record a judgement call in the repository, never only in a tool's own memory, which no other agent reads. A mistake a diff shows gets a `REVIEW.md` item. Any other, such as one in a chat reply, gets a line under `## Corrections` in this file, outside the generated blocks; add the heading if it is missing. New code takes the same order: a structure or a type before a rule. Propose `/correct` for a sweep across the repository.
 - A step the author does by hand gives every click down to the control. It names only the menus, buttons and settings read from the installed app or its manual, at the place they state. Before asking the author to change anything, find the cause in the tool's own state, such as its log or config files. Leave out anything unconfirmed, even with a warning, and say what you checked. Briefs to other sessions follow the same rule.
 - An agent sees only the files it opened and copies the nearest example. Fixing a pattern means fixing the examples it would copy, too.
 - Never write a comment, doc or rule that justifies a workaround. Fix the cause, or report the workaround under Found.
-- Design or visual work — layout, styling, imagery, motion — is checked with the repository's visual tests where they exist, and otherwise screenshotted at the widths and themes the change can affect. Check 375, 768 and 1280 px for a layout change, and both themes at one width for a colour-only change where the site has both. Save screenshots in the task's temp folder. Without a browser, it goes under Not verified. Either way, how it looks is the author's call, and Needs you asks them to look, as its example shows. A design choice with real alternatives is a decision there, with its options.
+- Design or visual work is checked as `.agents/skills/drive/references/visual-work.md` says. How it looks is the author's call, and Needs you asks them to look, as its example shows.
 
 <!-- skills:policy:verifying:end -->
 
-<!-- skills:policy:writing:begin hash="c0fcfa0312454ea2" -->
+<!-- skills:policy:writing:begin hash="eabb87b77587eb09" -->
 
 ## Writing
 
@@ -128,8 +138,7 @@ Write so a reader can glance at a heading and the sentence under it and know wha
 is about. Many readers read English as a second language.
 
 - Open with what the reader came for: the problem and its fix, or the answer to their
-  question. In essays and explanations a heading is the reader's question, and the first
-  sentence under it answers it.
+  question.
 - Explain a term in everyday words the first time it appears. Never use a phrase from these
   rules, such as "the gate", without saying what it means.
 - Use common words and full sentences of about 20 words. No idioms, no regional words, and
@@ -139,11 +148,11 @@ is about. Many readers read English as a second language.
 
 <!-- skills:policy:writing:end -->
 
-<!-- skills:policy:reporting-back:begin hash="d3319bc9112d878a" -->
+<!-- skills:policy:reporting-back:begin hash="889b46e74f2e92d3" -->
 
 ## Reporting back
 
-End a run with these headings:
+Open every reply with at most three plain sentences: what is true now, and what happens if the author says yes. Needs you comes next, then brief details. End a run with these headings:
 
 - **Needs you** — decisions or actions only the author can take, most blocking first. Write "Nothing." when there are none.
 - **Changed** — files touched and what changed.
@@ -158,7 +167,7 @@ Write out each decision under Needs you, as the example shows, not as a pointer 
 1. **How old may checkout prices be?** Speeding up checkout waits on this.
    - **Up to five minutes old (recommended)** — pro: 95% of checkout visits load within 450 ms, not 900. Con: a price change takes up to five minutes to show.
    - **Always current** — pro: price changes show at once. Con: 95% of visits still take up to 900 ms.
-2. **Look at the product grid on `/products`** at 375, 768 and 1280 px, light and dark. The gap between cards went from 16 to 24 px. See screenshots in `$TMPDIR/product-grid/`.
+2. **Look at the product grid on `/products`** at 375, 768 and 1280 px, light and dark. The gap between cards went from 16 to 24 px. See screenshots in `~/Dev/scratch/web-shop/product-grid/`.
 ```
 
 When the run leaves a diff uncommitted, end with these three blocks, filled in, each in its own fence; `<repo>` is the repository's absolute path. The second alone commits on the current branch. Files that belong there, such as a plan, get the second block first, then blocks 1 to 3 for the rest. One command per line, each but the last ending in ` &&` so a failure stops the rest, and no comments. Without a GitHub remote, skip the third.

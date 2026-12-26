@@ -12,7 +12,7 @@
 // name against the run's permissions, so nothing waits on a prompt or a refusal halfway through.
 // It reads the briefs and settings files; it never runs those commands.
 //
-//   node preflight.mjs <needs.json> [--mode attended|unattended] [--list] [--usage-used <percent>]
+//   node preflight.mjs <needs.json> [--mode attended|unattended] [--list] [--usage-used <percent>] [--chat-mode <mode>]
 //
 // Exit codes: 0 nothing blocks, 1 at least one check failed, 2 the needs file or arguments are wrong.
 
@@ -22,12 +22,13 @@ import { constants as osConstants, homedir, platform, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EXITS_INSTEAD, TIMED_OUT } from './run-in-own-group.mjs';
+import { reasonAgainst } from './guard-deletes.mjs';
 
 const RUN_IN_OWN_GROUP = join(dirname(fileURLToPath(import.meta.url)), 'run-in-own-group.mjs');
 // The model picker and its table belong to the scope skill, installed beside this one.
 const PICKER = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scope', 'scripts', 'pick-model.mjs');
 
-const USAGE = 'usage: node preflight.mjs <needs.json> [--mode attended|unattended] [--list] [--usage-used <percent>]';
+const USAGE = 'usage: node preflight.mjs <needs.json> [--mode attended|unattended] [--list] [--usage-used <percent>] [--chat-mode <mode>]';
 const KEYS = ['tools', 'ssh', 'urls', 'volumes', 'secrets', 'disk', 'files', 'git', 'gate', 'usage', 'run', 'sleep', 'model', 'steps', 'permissions', 'briefs', 'deletes', 'commands'];
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5'];
 const MAC = platform() === 'darwin';
@@ -504,8 +505,8 @@ function usageBudget(entry, name, used, fromTable, unattended) {
  * fallback check after all windows decides, since one full window is enough to stop that tool.
  */
 function outWindow(entry, usedOverride, unattended, first, condition) {
-  // A plan uses its high estimate. Execution tests one step of the preferred route.
-  const r = usageWindow(condition.planning ? entry : { ...entry, estimateHigh: undefined }, usedOverride, unattended, first, condition.estimate);
+  // Only execution has a fallback, so this tests one step of the preferred route.
+  const r = usageWindow({ ...entry, estimateHigh: undefined }, usedOverride, unattended, first, condition.estimate);
   condition.readings.push(r.full);
   if (r.full === true) return pass(`${r.detail}: ${condition.tool} has run out here`);
   if (r.full === false) return pass(`${r.detail}: ${condition.tool} has room here`);
@@ -561,6 +562,10 @@ function modelCheck(entry, answer, loaded, watched) {
   const c = answer.choice;
   const want = `"name": "${c.model}"${c.effort ? `, "effort": "${c.effort}"` : ' and no "effort"'}`;
   if (!matchesChoice(entry, c, picker)) return fail(`${given} differs from the role tables`, `run ${picker.describe(c)}: set ${want}`);
+  if (c.askOnly) {
+    const first = picker.pick(loaded.table, { tier: entry.tier, role: entry.role, attempt: entry.attempt ?? 1 }).choice;
+    return fail(`${picker.describe(c)}: the author has not asked for it by name`, `run ${picker.describe(first)}, or set "authorAsked": true once the author names this model`);
+  }
   if (c.onlyWhenOut && !watched) {
     const first = picker.pick(loaded.table, { tier: entry.tier, role: entry.role, attempt: entry.attempt ?? 1 }).choice;
     return fail(`${picker.describe(c)}: the role tables give it only once ${c.onlyWhenOut} has run out`, `add a usage window with "tool": "${c.onlyWhenOut}", so this probe checks it; while it has room, run ${picker.describe(first)}`);
@@ -1112,7 +1117,7 @@ function ruleCovers(rule, part, loose) {
 
 /** Reads the allow, ask and deny rules that apply to the run, from its permissions key and settings files. */
 function loadRules(permissions) {
-  const rules = { allow: [], ask: [], deny: [], problems: [] };
+  const rules = { allow: [], ask: [], deny: [], askOtherTools: [], problems: [] };
   if (permissions.tool !== 'claude') return rules;
   for (const text of list(permissions.allow)) {
     const r = parseRule(text, 'the allow list');
@@ -1141,6 +1146,7 @@ function loadRules(permissions) {
       for (const text of list(settings?.permissions?.[kind])) {
         const r = parseRule(text, file);
         if (r) rules[kind].push(r);
+        else if (kind === 'ask' && typeof text === 'string') rules.askOtherTools.push({ text, source: file });
       }
     }
   }
@@ -1478,6 +1484,18 @@ function deleteCheck(entry, permissions, rules) {
       v = { runs: false, why: `${entry.path} is outside the folders Codex's sandbox can write`, fix: 'add the folder to "writable" and to the run\'s --add-dir, or run this delete here after the run' };
     }
   }
+  // The delete guard judges each shell delete during a Claude run, so ask it now. Its yes needs no
+  // yes from the author, and nobody can answer its no. A path the run has yet to make counts as there.
+  const removes = splitCommand(entry.command).map((part) => deletes(part)).filter(Boolean);
+  const files = removes.filter((r) => r.endsWith('deletes files'));
+  if (permissions.tool !== 'codex' && files.length > 0) {
+    const refused = reasonAgainst(entry.command, { cwd: process.cwd(), env: process.env, exists: true });
+    if (refused) {
+      return fail(`the delete guard refuses it: ${refused}`,
+        'take it out of the brief, and let the report give the author the path, the reason and the command; put the run\'s own working files in ~/Dev/scratch/<project>/<task>/, where it deletes without asking');
+    }
+    if (files.length === removes.length) return v.runs ? pass('the delete guard and the permissions let it run, so it needs no yes') : fail(v.why, v.fix);
+  }
   // Before the author is asked, say whether the command would also be refused, so one answer settles both.
   if (!entry.approved) {
     const also = v.runs ? '' : `; also, ${v.why}`;
@@ -1586,7 +1604,7 @@ function blockingChecks(needs, unattended) {
   const checks = [];
   const permissions = needs.permissions;
   if (unattended && !('deletes' in needs)) {
-    checks.push({ label: 'deletes', run: () => fail('an unattended run must say what it will delete, and the author must approve each delete before it starts', 'list each delete under "deletes" with path, why, step, command and the author\'s words in "approved", as references/blocking.md says; write "deletes": [] when the run deletes nothing, its own scratch files included') });
+    checks.push({ label: 'deletes', run: () => fail('an unattended run must say what it will delete, and the author must approve each delete before it starts', 'list each delete under "deletes" with path, why, step and command, and for a tool\'s own delete the author\'s words in "approved", as references/blocking.md says; write "deletes": [] when the run deletes nothing, its own scratch files included') });
   }
   if (unattended && (!permissions || list(needs.briefs).length === 0)) {
     const what = !permissions ? 'no "permissions" key' : 'no brief in "briefs"';
@@ -1608,9 +1626,85 @@ function blockingChecks(needs, unattended) {
   return checks;
 }
 
+// ---------- the chat that starts the run ----------
+// The chat starts the jobs, reads their results and writes the report, so a popup in the chat
+// stops the run as surely as one in a job. These checks read the chat's mode and its ask rules.
+
+const MODE_NAMES = { default: 'Manual', acceptEdits: 'Accept edits', plan: 'Plan', auto: 'Auto', bypassPermissions: 'Bypass permissions', dontAsk: "Don't ask" };
+const RUNS_ALONE = ['auto', 'bypassPermissions', 'dontAsk'];
+
+/**
+ * What a chat's log says about its mode: { mode, stale } from its last message that names one,
+ * { background } for a run that is refused instead of asked, or null when nothing can be read.
+ * Approving a plan changes the mode without naming the new one, so the last mode is then stale.
+ */
+function readChatLog(id) {
+  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
+  try {
+    const log = readdirSync(projects).map((folder) => join(projects, folder, `${id}.jsonl`)).find((path) => existsSync(path));
+    if (!log) return null;
+    let stale = false;
+    for (const row of readFileSync(log, 'utf8').split('\n').reverse()) {
+      if (!/"(permissionMode|plan_mode_exit|entrypointInherited)"/.test(row)) continue;
+      let entry;
+      try {
+        entry = JSON.parse(row);
+      } catch {
+        continue; // the log's last row may be half written
+      }
+      if (entry.entrypointInherited === true) return { background: true };
+      if (entry.attachment?.type === 'plan_mode_exit') stale = true;
+      if (typeof entry.permissionMode === 'string') return { mode: entry.permissionMode, stale };
+    }
+  } catch {
+    // an unreadable log says nothing, and the check then fails
+  }
+  return null;
+}
+
+const NO_POPUPS_HERE = 'a background run is refused instead of asked, so it has no popup to wait at';
+
+function chatModeCheck(log, given) {
+  if (!given && log?.background) return skip(NO_POPUPS_HERE);
+  const again = 'then run the probe again with --chat-mode and the mode the app reports now, or after their next message';
+  const mode = given ?? log?.mode;
+  if (!mode) return fail('cannot read the mode of this chat, so it may stop at a popup', `read it with the app's session tool, ${again}`);
+  const name = MODE_NAMES[mode] ?? mode;
+  if (!given && log.stale) return fail(`a plan was approved after the last mode in this chat's log (${name}), so its mode now is not known`, `read it with the app's session tool, ${again}`);
+  return RUNS_ALONE.includes(mode)
+    ? pass(`this chat is in ${name} mode`)
+    : fail(`this chat is in ${name} mode, so it stops at a popup before most commands, and nobody can answer during the run`, `ask the author to pick Auto in the mode selector under the message box, ${again}`);
+}
+
+/** An ask rule shows a popup in Auto mode too. */
+function chatAskRules(log, given) {
+  if (!given && log?.background) return skip(NO_POPUPS_HERE);
+  const rules = loadRules({ tool: 'claude' });
+  if (rules.problems.length) return fail(`${rules.problems.join('; ')}, so the ask rules of this chat are not known`, 'fix the settings file, then run the probe again');
+  const cleanUp = rules.ask.filter((r) => ['rm x', 'rm -r x', 'rm -rf x', 'rm --recursive x'].some((c) => ruleCovers(r, c, true)));
+  const named = (found) => found.map((r) => `${r.text} in ${r.source}`).join(', ');
+  if (cleanUp.length) return fail(`these rules show a popup in Auto mode too, so this chat stops when it deletes its own scratch files: ${named(cleanUp)}`, 'ask the author to remove them: a chat may not loosen its own permissions');
+  const others = [...rules.ask, ...rules.askOtherTools];
+  if (others.length) return warn(`these rules show a popup in Auto mode too: ${named(others)}`, 'never use what they cover during the run: put it in the report for the author');
+  return pass('no ask rule can stop this chat');
+}
+
+function chatChecks(mode, given) {
+  if (process.env.CLAUDE_CODE_ENTRYPOINT === 'sdk-cli') return [{ label: 'chat mode', run: () => skip(NO_POPUPS_HERE) }];
+  const id = process.env.CLAUDE_CODE_SESSION_ID;
+  if (id || given) {
+    let log;
+    const read = () => (log === undefined ? (log = id ? readChatLog(id) : null) : log);
+    return [{ label: 'chat mode', run: () => chatModeCheck(read(), given) }, { label: 'chat ask rules', run: () => chatAskRules(read(), given) }];
+  }
+  // A launcher that clears the environment hides the chat, so the chat itself must run the attended probe.
+  if (mode === 'unattended') return [{ label: 'chat mode', run: () => skip('no chat found here; the attended probe checks it, run from the chat') }];
+  return [{ label: 'chat mode', run: () => warn('no chat found, so its mode and ask rules are not checked', 'when a chat starts or watches this run, run the probe from that chat too') }];
+}
+
 // ---------- plan and run ----------
 
-function planChecks(needs, mode, ctx, state, usedOverride, loaded) {
+function planChecks(needs, mode, ctx, state, usedOverride, loaded, chatMode) {
   const present = [];
   const rest = [];
   const last = [];
@@ -1687,7 +1781,7 @@ function planChecks(needs, mode, ctx, state, usedOverride, loaded) {
       // in executors.md says: while one fits, that step goes to the first choice.
       const firstChoice = loaded.picker.pick(loaded.table, { tier: m.tier, role: m.role, attempt: m.attempt ?? 1 }).choice;
       const estimate = { tool: outTool, percent: firstChoice.costPerStep, basis: `one step of ${loaded.picker.describe(firstChoice)}, from the role table` };
-      condition ??= { tool: outTool, first: loaded.picker.describe(firstChoice), estimate, planning: m.role.toLowerCase() === 'plan', readings: [] };
+      condition ??= { tool: outTool, first: loaded.picker.describe(firstChoice), estimate, readings: [] };
       add(rest, `usage ${e.name ?? 'window'}`, () => outWindow(e, first ? usedOverride : undefined, unattended, first, condition));
       continue;
     }
@@ -1696,6 +1790,7 @@ function planChecks(needs, mode, ctx, state, usedOverride, loaded) {
   if (condition) add(rest, `fallback ${answer.choice.model}`, () => fallbackCheck(condition));
   if (unattended) add(rest, 'run limits', () => runLimits(needs.run ?? {}));
   if (needs.sleep === true || unattended) add(rest, 'sleep', () => sleepSettings());
+  if (unattended || needs.run) for (const c of chatChecks(mode, chatMode)) add(rest, c.label, c.run);
   for (const c of blockingChecks(needs, unattended)) add(rest, c.label, c.run);
   if (needs.gate) {
     const e = typeof needs.gate === 'string' ? { command: needs.gate } : needs.gate;
@@ -1710,6 +1805,10 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--mode') opts.mode = argv[++i];
     else if (a === '--list') opts.list = true;
+    else if (a === '--chat-mode') {
+      opts.chatMode = argv[++i];
+      if (!Object.hasOwn(MODE_NAMES, opts.chatMode ?? '')) return { error: `--chat-mode is one of ${Object.keys(MODE_NAMES).join(', ')}` };
+    }
     else if (a === '--usage-used') {
       // Only a plain decimal: Number() also reads '', ' 50 ', '0x10', '1e2' and '+5'.
       const raw = argv[++i];
@@ -1907,7 +2006,7 @@ async function main() {
       return 2;
     }
   }
-  const checks = planChecks(needs, opts.mode, ctx, state, opts.usedOverride, loaded);
+  const checks = planChecks(needs, opts.mode, ctx, state, opts.usedOverride, loaded, opts.chatMode);
   console.log(`context: user ${ctx.user}, app ${ctx.app ?? 'none (a launcher, SSH or a scheduler)'}, mode ${opts.mode}, parents ${ctx.chain.join(' < ') || 'unknown'}`);
 
   if (opts.list) {

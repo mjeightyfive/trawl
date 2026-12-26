@@ -144,10 +144,7 @@
       "Bash(gh pr create:*)",
       "Bash(git -* push *)",
       "Bash(git -* push)",
-      "Bash(git push:*)",
-      "Bash(rm --recursive:*)",
-      "Bash(rm -r:*)",
-      "Bash(rm -rf:*)"
+      "Bash(git push:*)"
     ]
   },
   "sandbox": {

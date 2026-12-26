@@ -72,7 +72,7 @@ open questions.
 
 PLAN IN CLAUDE CODE
 Use the model and effort from PLANNER RUNS. Only use Fable on explicit
-request. Start with the read-only brief above. Ask all questions in one round.
+request, and Astra too. Start with the read-only brief above. Ask all questions in one round.
 Return the answers to that planner and allow edits only to
 plans/NNN-slug.md and plans/README.md.
 After two rounds without a new decision, record the options in the plan.

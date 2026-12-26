@@ -13,28 +13,30 @@
     "deep": {
       "plan": [
         {
+          "model": "Opus 5.6",
+          "effort": "high",
+          "effortLabel": "High",
+          "tool": "Claude Code",
+          "when": null,
+          "fromAttempt": 1,
+          "onlyWhenOut": null,
+          "askOnly": false,
+          "provisional": false,
+          "score": 71.15,
+          "costPerStep": 1.208832
+        },
+        {
           "model": "gpt-6.3-astra",
           "effort": "high",
           "effortLabel": "High",
           "tool": "Codex",
-          "when": null,
+          "when": "only when the author asks for it",
           "fromAttempt": 1,
           "onlyWhenOut": null,
+          "askOnly": true,
           "provisional": false,
           "score": 69.47,
-          "costPerStep": 1.6585408805031447
-        },
-        {
-          "model": "Opus 5.6",
-          "effort": "extra-high",
-          "effortLabel": "Extra High",
-          "tool": "Claude Code",
-          "when": "when Codex is missing or full",
-          "fromAttempt": 1,
-          "onlyWhenOut": "Codex",
-          "provisional": false,
-          "score": 71.1,
-          "costPerStep": 2.736307613914748
+          "costPerStep": 1.1846720575022462
         }
       ],
       "review": [
@@ -46,9 +48,10 @@
           "when": "to review once",
           "fromAttempt": 1,
           "onlyWhenOut": null,
+          "askOnly": false,
           "provisional": false,
           "score": 71.15,
-          "costPerStep": 1.9248917197452229
+          "costPerStep": 1.208832
         }
       ],
       "execute": [
@@ -60,49 +63,40 @@
           "when": null,
           "fromAttempt": 1,
           "onlyWhenOut": null,
+          "askOnly": false,
           "provisional": false,
           "score": 76.82,
-          "costPerStep": 3.0624203821656053
-        },
-        {
-          "model": "Opus 5.6",
-          "effort": "extra-high",
-          "effortLabel": "Extra High",
-          "tool": "Claude Code",
-          "when": "after two failed tries",
-          "fromAttempt": 3,
-          "onlyWhenOut": null,
-          "provisional": false,
-          "score": 76.77,
-          "costPerStep": 4.353348358647723
+          "costPerStep": 1.9232
         }
       ]
     },
     "standard": {
       "plan": [
         {
-          "model": "gpt-6.3-astra",
-          "effort": "high",
-          "effortLabel": "High",
-          "tool": "Codex",
-          "when": null,
-          "fromAttempt": 1,
-          "onlyWhenOut": null,
-          "provisional": false,
-          "score": 69.47,
-          "costPerStep": 1.6585408805031447
-        },
-        {
           "model": "Opus 5.6",
           "effort": "high",
           "effortLabel": "High",
           "tool": "Claude Code",
-          "when": "when Codex is missing or full",
+          "when": null,
           "fromAttempt": 1,
-          "onlyWhenOut": "Codex",
+          "onlyWhenOut": null,
+          "askOnly": false,
           "provisional": false,
           "score": 71.15,
-          "costPerStep": 1.9248917197452229
+          "costPerStep": 1.208832
+        },
+        {
+          "model": "gpt-6.3-astra",
+          "effort": "high",
+          "effortLabel": "High",
+          "tool": "Codex",
+          "when": "only when the author asks for it",
+          "fromAttempt": 1,
+          "onlyWhenOut": null,
+          "askOnly": true,
+          "provisional": false,
+          "score": 69.47,
+          "costPerStep": 1.1846720575022462
         }
       ],
       "review": [],
@@ -115,6 +109,7 @@
           "when": null,
           "fromAttempt": 1,
           "onlyWhenOut": null,
+          "askOnly": false,
           "provisional": false,
           "score": 68.73333333333332,
           "costPerStep": 0.7048127447490209
@@ -127,9 +122,10 @@
           "when": "when Codex is missing or full",
           "fromAttempt": 1,
           "onlyWhenOut": "Codex",
+          "askOnly": false,
           "provisional": false,
           "score": 75.62,
-          "costPerStep": 2.4122449779519846
+          "costPerStep": 1.5148898461538463
         },
         {
           "model": "gpt-6.2-sol",
@@ -139,6 +135,7 @@
           "when": "after two failed tries",
           "fromAttempt": 3,
           "onlyWhenOut": null,
+          "askOnly": false,
           "provisional": false,
           "score": 69.98333333333332,
           "costPerStep": 0.9456981132075472
@@ -151,9 +148,10 @@
           "when": "after two failed tries when Codex is missing or full",
           "fromAttempt": 3,
           "onlyWhenOut": "Codex",
+          "askOnly": false,
           "provisional": false,
           "score": 76.82,
-          "costPerStep": 3.0624203821656053
+          "costPerStep": 1.9232
         }
       ]
     },
@@ -169,6 +167,7 @@
           "when": null,
           "fromAttempt": 1,
           "onlyWhenOut": null,
+          "askOnly": false,
           "provisional": false,
           "score": 60.05833333333334,
           "costPerStep": 0.2526030874785592
@@ -181,9 +180,10 @@
           "when": null,
           "fromAttempt": 1,
           "onlyWhenOut": null,
+          "askOnly": false,
           "provisional": false,
           "score": 68.25,
-          "costPerStep": 0.4235414012738854
+          "costPerStep": 0.265984
         }
       ]
     }

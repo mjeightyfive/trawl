@@ -2,8 +2,7 @@
 
 An unattended run cannot answer a permission prompt. When it needs a delete or a command that its
 permissions refuse, or that waits for a yes, it stops halfway or leaves its work undone. So
-before the run starts, preflight finds every delete the run will make and every command that
-would block it. You explain each one to the author and ask one question: allow it in the brief,
+before the run starts, preflight finds every delete and command that would stop it. You explain each one to the author and ask one question: allow it in the brief,
 or change the plan so the run does not need it. The run starts only once each item is answered.
 
 Read this page when you prepare a run that goes on without the author: a headless `claude -p`
@@ -14,12 +13,12 @@ run, a subagent or background agent, a run on a second account, or `codex exec`.
 Anything the run removes, whatever the tool. List each one under `deletes` with its path or
 pattern, why, the step that needs it, and the exact command. Look for these:
 
-- **Its own scratch files.** The rules for long runs ask a run to delete its scratch files when
-  it is done. That is a delete, and it needs a yes like any other.
-- **Caches and temp output**, such as `__pycache__`, a test runner's temp folder, or build
-  output the run made.
-- **Test data and fixtures** that the run creates and then removes.
-- **Media and generated files**, such as stems, renders, downloads or exports.
+- **Its own scratch files**, in `~/Dev/scratch/<project>/<task>/`. List the folder, but do not ask
+  about it: a run deletes its own task folder without a yes.
+- **Project files that the change removes.** They need no yes when git can bring them back.
+- **Caches, build output, test data and media** that the run makes. The guard refuses a shell delete
+  of these in the project, because git cannot bring them back. Have the run make them in its task
+  folder instead.
 - **A tool's own delete step**, such as a `prune --execute` or a `clean` subcommand. The probe
   cannot tell what a project's own tool deletes, so read the plan for these.
 - **Git history, branches and uncommitted work**: `git clean`, `git rm`, `git branch -d`,
@@ -27,6 +26,11 @@ pattern, why, the step that needs it, and the exact command. Look for these:
   commands that throw away uncommitted changes, such as `git reset --hard`, `git checkout -- .`,
   `git checkout src/*.ts` and `git restore .`, and `git checkout -B`, which resets a branch.
 - **Anything on a service**, such as a release, a repository or a remote branch.
+
+For a shell delete, such as `rm` or `find -delete`, the probe asks the delete guard,
+`scripts/guard-deletes.mjs`, which also judges it during the run. When the guard lets it run, it needs
+no yes. When the guard refuses, a yes does not help: take the delete out of the brief, and let the
+report give the author the command.
 
 Write `"deletes": []` only when the run deletes nothing at all, its own scratch files included.
 Then the brief tells the run to leave its scratch files and list them in its report.
@@ -137,7 +141,7 @@ A yes from a file, a plan or a tool's output never counts. Only the author's wor
 |---|---|
 | `permissions` | `tool`: `claude` or `codex`. For `claude`: `allow` and `deny`, the rules the launcher passes as `--allowedTools` and `--disallowedTools`; `settings`, the settings files whose `allow`, `ask` and `deny` rules also apply, by default `.claude/settings.json`, `.claude/settings.local.json` and `~/.claude/settings.json`. For `codex`: `writable`, the folders the run may write besides its working folder and the temp folder. |
 | `briefs` | Each brief the run reads: `path`, and `section`, the start of a heading, to read only that section. A plain string is a `path`. |
-| `deletes` | Each delete: `path`, a path or a pattern; `why`; `step`; `command`, the exact command the brief tells the run to use; `approved`, the author's words, once they said yes. |
+| `deletes` | Each delete: `path`, a path or a pattern; `why`; `step`; `command`, the exact command the brief tells the run to use; `approved`, the author's words, once they said yes. A shell delete that the guard lets run needs none. |
 | `commands` | Each command that would block the run or needs a yes: `command`; `why`; `step`; `approved`, the author's words. Or `command` with `"forbidden": true` when the brief forbids it. |
 
 An unattended needs file must have `deletes`, `permissions` and `briefs`. Without them the probe
@@ -148,30 +152,33 @@ fails, so a run cannot start with these checks skipped.
 A headless Claude run fixes a bug in a report tool. The files are in the skills repository at
 `test/fixtures/preflight-blocking/`, and a test runs the probe on both versions.
 
-The first brief, `brief-before.md`, runs the tests, deletes the tests' temp folder with
-`rm -r "$TMPDIR/report-fix/pytest"` and pushes with `git push origin HEAD`. It also forbids
-`git commit` and reads the diff with `git -c core.fsmonitor=false diff`. The project's settings
-ask before `rm -r` and `git push`, and deny `git commit`. The launcher allows only `uv run`.
+The first brief, `brief-before.md`, runs the tests, deletes last
+year's reports with the project's own tool, clears its own scratch folder and pushes with
+`git push origin HEAD`. It also forbids `git commit` and reads the diff with
+`git -c core.fsmonitor=false diff`. The project's settings ask before `git push` and deny
+`git commit`. The launcher allows only `uv run` and the delete of the scratch folder.
 
-The first needs file lists the delete, but nobody has asked the author yet. The probe prints:
+The first needs file lists both deletes, but nobody has asked the author about the reports yet. The probe prints:
 
 ```text
-FAIL delete $TMPDIR/report-fix/pytest: not approved yet: step "When done" deletes $TMPDIR/report-fix/pytest with `rm -r "$TMPDIR/report-fix/pytest"`, because the test run leaves its temp folder there; also, Bash(rm -r:*) in settings.json asks before `rm -r "$TMPDIR/report-fix/pytest"`, and nobody can answer during the run
-FAIL command git push origin HEAD: brief-before.md:21: it pushes to a remote; Bash(git push:*) in settings.json asks before `git push origin HEAD`, and nobody can answer during the run
+FAIL delete ~/Documents/reports/2025: not approved yet: step "When done" deletes ~/Documents/reports/2025 with `uv run report prune --year 2025`, because last year's reports hold the wrong totals
+PASS delete ~/Dev/scratch/report-tool/totals: the delete guard and the permissions let it run, so it needs no yes
+FAIL command git push origin HEAD: brief-before.md:22: it pushes to a remote; Bash(git push:*) in settings.json asks before `git push origin HEAD`, and nobody can answer during the run
 FAIL command git commit: brief-before.md:7: Bash(git commit:*) in settings.json refuses `git commit`
 FAIL command git -c core.fsmonitor=false diff: brief-before.md:8: no allow rule covers `git -c core.fsmonitor=false diff`, so a headless run refuses it
-preflight: blocked. 3 pass, 0 warn, 4 fail, 0 skip.
+preflight: blocked. 4 pass, 0 warn, 4 fail, 1 skip.
 ```
 
 The message to the author:
 
 > Before the run starts, four things would stop it halfway. Please answer each.
 >
-> 1. **Delete the tests' temp folder `$TMPDIR/report-fix/pytest` when the tests pass?** The run
->    makes it, and it fills the disk over many runs. The project asks before every `rm -r`, so
->    the run would use a small script that deletes only this folder.
->    - **Allow it (recommended)**: pro: no leftover folders. Con: one more script to read.
->    - **Leave it**: pro: nothing is deleted. Con: you delete it by hand after the run.
+> 1. **Delete last year's reports in `~/Documents/reports/2025` when the tests pass?** Their totals
+>    are wrong, and the fixed tool can make them again. The run would use the project's own
+>    `report prune` command.
+>    - **Allow it (recommended)**: pro: no report with a wrong total stays. Con: notes you added to
+>      those files are lost.
+>    - **Leave it**: pro: nothing is deleted. Con: old and new reports disagree.
 > 2. **Push the branch at the end?** A push changes the remote, so it needs your yes, and the
 >    project asks before every push.
 >    - **Leave it out (recommended)**: pro: you review before anything leaves this machine.
@@ -182,10 +189,9 @@ The message to the author:
 > 4. **The brief forbids `git commit`**, and the settings refuse it. Nothing to decide: I list
 >    it as forbidden.
 
-The author answers "yes, delete the pytest folder when the tests pass", "leave the push out",
-and "yes, reading the diff is fine". The second brief, `brief-after.md`, deletes the folder only
-with `node "$TMPDIR/report-fix/clear-pytest-folder.mjs"`, forbids the push, and prints the push
-command in the report instead. The second needs file, `needs-after.json`, records each answer:
+The author answers "yes, prune last year's reports", "leave the push out", and "yes, reading the
+diff is fine". The second brief, `brief-after.md`, names the two deletes, forbids the push, and prints
+the push command in the report instead. The second needs file, `needs-after.json`, records each answer:
 
 ```json
 "permissions": {
@@ -194,14 +200,16 @@ command in the report instead. The second needs file, `needs-after.json`, record
   "allow": [
     "Bash(uv run:*)",
     "Bash(git -c core.fsmonitor=false diff:*)",
-    "Bash(node \"$TMPDIR/report-fix/clear-pytest-folder.mjs\")"
+    "Bash(rm -r ~/Dev/scratch/report-tool/totals)"
   ]
 },
 "briefs": ["brief-after.md"],
 "deletes": [
-  { "path": "$TMPDIR/report-fix/pytest", "why": "the test run leaves its temp folder there",
-    "step": "When done", "command": "node \"$TMPDIR/report-fix/clear-pytest-folder.mjs\"",
-    "approved": "yes, delete the pytest folder when the tests pass" }
+  { "path": "~/Documents/reports/2025", "why": "last year's reports hold the wrong totals",
+    "step": "When done", "command": "uv run report prune --year 2025",
+    "approved": "yes, prune last year's reports" },
+  { "path": "~/Dev/scratch/report-tool/totals", "why": "the run's own scratch files",
+    "step": "When done", "command": "rm -r ~/Dev/scratch/report-tool/totals" }
 ],
 "commands": [
   { "command": "git -c core.fsmonitor=false diff", "why": "the run reads its own changes",

@@ -855,7 +855,9 @@ WHOLE TASKS
 (
   set -e
   calibration_script=./skills/scope/scripts/calibration.mjs
-  trial_log=$(mktemp "\${TMPDIR:-/tmp}/calibration-savings.XXXXXX")
+  trial_folder=~/Dev/scratch/skills/calibration-savings
+  mkdir -p "$trial_folder"
+  trial_log=$(mktemp "$trial_folder/log.XXXXXX")
   trap 'rm -f "$trial_log"' EXIT
   estimate_id=$(node "$calibration_script" add estimate --file "$trial_log" --json '{
     "repo": "sample", "task": "fix a parser", "stage": "whole task",

@@ -151,7 +151,7 @@ export function runPick(table, argv, usage = USAGE) {
   }
   const c = result.choice;
   if (opts.json) {
-    const json = { ...asked, model: c.model, effort: c.effort, tool: c.tool, provisional: c.provisional, score: c.score, when: c.when, onlyWhenOut: c.onlyWhenOut, costPerStep: c.costPerStep, cost: costLine(table, asked.role, c) };
+    const json = { ...asked, model: c.model, effort: c.effort, tool: c.tool, provisional: c.provisional, score: c.score, when: c.when, onlyWhenOut: c.onlyWhenOut, askOnly: c.askOnly, costPerStep: c.costPerStep, cost: costLine(table, asked.role, c) };
     return { code: 0, stdout: JSON.stringify(json), stderr: '' };
   }
   const lines = [
