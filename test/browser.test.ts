@@ -65,6 +65,77 @@ describe.skipIf(!chrome)('Chrome', () => {
     expect(members?.userAgent).not.toContain('trawl')
   })
 
+  it('sends a profile’s cookies to its own site only when it downloads files', async () => {
+    // Cookies ignore the port, so Chrome would send this one to both servers.
+    const other = await startFixture()
+    const links = ['/data/own.csv', '/data/moved.csv']
+    const seen: { path: string; cookie: string }[] = []
+    const agents = new Set<string>()
+    const own = createServer((req, res) => {
+      const path = req.url ?? '/'
+      seen.push({ path, cookie: req.headers.cookie ?? '' })
+      agents.add(req.headers['user-agent'] ?? '')
+      if (path === '/robots.txt') return res.writeHead(404).end('none')
+      if (path === links[0])
+        return res.writeHead(200, { 'content-type': 'text/csv' }).end('a,b\n1,2\n')
+      if (path === links[1])
+        return res.writeHead(302, { location: `${other.url}/data/table.csv?hop=1` }).end()
+      const hrefs = path === '/moved' ? [links[1]] : [...links, `${other.url}/data/table.csv`]
+      const anchors = hrefs.map((href) => `<a href="${href}">${href}</a>`)
+      return res
+        .writeHead(200, { 'content-type': 'text/html' })
+        .end(`<main><h1>Reports</h1><p>Three files to download.</p>${anchors.join(' ')}</main>`)
+    })
+    await new Promise<void>((resolve) => own.listen(0, '127.0.0.1', resolve))
+    const seed = `http://127.0.0.1:${(own.address() as AddressInfo).port}/reports`
+    try {
+      process.env.TRAWL_PROFILES_DIR = await tempDir()
+      await recordSite('test', seed)
+      const context = await chromium.launchPersistentContext(profileDir('test'), {
+        channel: 'chrome',
+        headless: true,
+      })
+      await context.addCookies([
+        {
+          name: 'session',
+          value: 'ok',
+          url: seed,
+          expires: Math.floor(Date.now() / 1000) + 3600,
+        },
+      ])
+      await context.close()
+
+      const settings = {
+        seeds: [seed],
+        level: 1,
+        browser: true,
+        profile: 'test',
+        renderer: undefined,
+        userAgent: null,
+        cacheDir: await tempDir(),
+      }
+      expect(await crawl(await options(settings))).toMatchObject({ pages: 1, files: 3 })
+      expect(seen.find((request) => request.path === links[0])?.cookie).toContain('session=ok')
+      expect(other.requests.map((request) => request.path).sort()).toEqual([
+        '/data/table.csv',
+        '/data/table.csv?hop=1',
+        '/robots.txt',
+      ])
+
+      // A redirected file from the cache asks only for the robots.txt of the site it landed on.
+      const before = other.requests.length
+      const again = { ...settings, seeds: [new URL('/moved', seed).href] }
+      expect(await crawl(await options(again))).toMatchObject({ pages: 1, files: 1 })
+      expect(other.requests.slice(before).map((request) => request.path)).toEqual(['/robots.txt'])
+      expect(other.requests.map((request) => request.cookie).filter(Boolean)).toEqual([])
+      // One browser for the sites, and a bot check that refuses the trawl token is not tripped.
+      expect(new Set(other.requests.map((request) => request.userAgent))).toEqual(agents)
+    } finally {
+      await other.close()
+      await new Promise((resolve) => own.close(resolve))
+    }
+  })
+
   it('downloads images and files through Chrome, and every request ends with the trawl token', async () => {
     server = await startFixture()
     const opts = await options({

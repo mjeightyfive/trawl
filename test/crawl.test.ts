@@ -1231,6 +1231,68 @@ describe('browser tier', () => {
     expect(anySite.calls.map((call) => call.url).sort()).toEqual([SEED, ...links].sort())
   })
 
+  it('downloads files outside a profile’s sites in a Chrome without it, unless --profile-any-site', async () => {
+    process.env.TRAWL_PROFILES_DIR = await tempDir()
+    await recordSite('work', SEED)
+    const own = 'https://example.test/data/own.csv'
+    const elsewhere = ['https://files.test/table.csv', 'http://example.test/plain.csv']
+    const inside = 'http://10.0.0.1/inside.csv'
+    const anchors = [own, ...elsewhere, inside].map((href) => `<a href="${href}">${href}</a>`)
+    const html = READY.replace('</main>', `${anchors.join('')}</main>`)
+
+    // Each Chrome the run opens, by profile, with every URL asked of it and whether it closed.
+    const run = async (profileAnySite: boolean) => {
+      const opened = new Map<string | null, { urls: string[]; closed: number }>()
+      const result = await crawl(
+        await options({
+          seeds: [SEED],
+          level: 1,
+          browser: true,
+          profile: 'work',
+          profileAnySite,
+          resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+          renderer: async (profile) => {
+            expect(opened.has(profile)).toBe(false)
+            const chrome = { urls: [] as string[], closed: 0 }
+            opened.set(profile, chrome)
+            const inner = await fake(() => ({ html }), '', 'text/csv').renderer()
+            return {
+              render: inner.render,
+              async fetchText(url) {
+                chrome.urls.push(url)
+                return inner.fetchText(url)
+              },
+              async fetchBytes(url) {
+                chrome.urls.push(url)
+                return inner.fetchBytes(url)
+              },
+              async close() {
+                chrome.closed++
+              },
+            }
+          },
+        }),
+      )
+      const urls = (profile: string | null) => opened.get(profile)?.urls.sort()
+      expect([...opened.values()].every((chrome) => chrome.closed === 1)).toBe(true)
+      expect(result.files).toBe(3)
+      expect(result.skipped).toEqual([
+        { url: inside, reason: expect.stringContaining('private address') },
+      ])
+      return { signedIn: urls('work'), signedOut: urls(null) }
+    }
+
+    const robots = elsewhere.map((url) => new URL('/robots.txt', url).href)
+    expect(await run(false)).toEqual({
+      signedIn: ['https://example.test/robots.txt', own].sort(),
+      signedOut: [...elsewhere, ...robots].sort(),
+    })
+    expect(await run(true)).toEqual({
+      signedIn: ['https://example.test/robots.txt', own, ...elsewhere, ...robots].sort(),
+      signedOut: undefined,
+    })
+  })
+
   it('counts chart screenshots against --max-bytes', async () => {
     const shot = (fill: number) => ({
       kind: 'canvas' as const,

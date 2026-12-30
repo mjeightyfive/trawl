@@ -68,8 +68,8 @@ export interface CrawlOptions {
   attempts: number
   /** Stops new work; requests already in flight finish. */
   signal?: AbortSignal
-  /** Replaces the Chrome renderer, for tests. */
-  renderer?: () => Promise<Renderer>
+  /** Replaces the Chrome renderer, for tests. Null asks for a Chrome with no profile. */
+  renderer?: (profile: string | null) => Promise<Renderer>
   /** Replaces DNS for the address check, for tests. */
   resolve?: Resolve
   log: (line: string) => void
@@ -100,7 +100,8 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
     return url
   })
   // A signed-in profile renders only the sites it signed in to: a start page elsewhere stops
-  // the run, and a linked page elsewhere is left out. --profile-any-site lifts both.
+  // the run, a linked page elsewhere is left out, and a file elsewhere is downloaded in a second
+  // Chrome that is not signed in. --profile-any-site lifts all three.
   let signedIn: Set<string> | null = null
   if (options.profile && !options.profileAnySite) {
     const refusal = await profileRefusal(options.profile, seeds)
@@ -130,20 +131,31 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
     ? null
     : await AddressGuard.forSeeds(seeds, options.resolve)
 
+  const openChrome = (profile: string | null, userAgent = options.userAgent) =>
+    options.renderer?.(profile) ??
+    import('./fetch-browser.ts').then(({ openRenderer }) =>
+      openRenderer({
+        profile,
+        headless: true,
+        timeoutMs: options.timeoutMs,
+        addresses,
+        userAgent,
+      }),
+    )
   let rendererPromise: Promise<Renderer> | null = null
-  const renderer = () => {
-    rendererPromise ??=
-      options.renderer?.() ??
-      import('./fetch-browser.ts').then(({ openRenderer }) =>
-        openRenderer({
-          profile: options.profile,
-          headless: true,
-          timeoutMs: options.timeoutMs,
-          addresses,
-          userAgent: options.userAgent,
-        }),
-      )
+  let signedOutPromise: Promise<Renderer> | null = null
+  const renderer = (url: string) => {
+    if (outsideProfile(url)) {
+      signedOutPromise ??= openSignedOut()
+      return signedOutPromise
+    }
+    rendererPromise ??= openChrome(options.profile)
     return rendererPromise
+  }
+  // It sends the profile's own User-Agent, so a run shows sites one browser.
+  const openSignedOut = async () => {
+    rendererPromise ??= openChrome(options.profile)
+    return openChrome(null, options.userAgent ?? (await rendererPromise).userAgent)
   }
 
   const fetcher = new Fetcher({
@@ -213,6 +225,8 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
   const opened = rendererPromise as Promise<Renderer> | null
   const openedRenderer = opened ? await opened.catch(() => null) : null
   if (openedRenderer) await openedRenderer.close()
+  const signedOut = signedOutPromise as Promise<Renderer> | null
+  if (signedOut) await signedOut.then((chrome) => chrome.close()).catch(() => {})
   await addresses?.close()
 
   if (cache) {

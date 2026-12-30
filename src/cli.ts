@@ -119,7 +119,11 @@ program
   .option('--browser', 'render every page in Chrome (the default)', false)
   .option('--http', 'fetch pages over HTTP; only empty app shells render in Chrome', false)
   .option('--profile <name>', 'render with a saved, signed-in profile (implies --browser)')
-  .option('--profile-any-site', 'let --profile render pages outside its sites', false)
+  .option(
+    '--profile-any-site',
+    'let --profile render pages and download files outside its sites',
+    false,
+  )
   .option('--delay <ms>', 'gap between requests to one host', integer(0), 1000)
   .option('--concurrency <n>', 'requests in flight per host', integer(1), 2)
   .option('--refresh', 'revalidate cached responses', false)

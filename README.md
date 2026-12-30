@@ -113,7 +113,7 @@ trawl https://example.com --level 1 --exclude files,images --skip '/tag/*'
 | `--browser` | render every page in Chrome | on |
 | `--http` | fetch pages over HTTP; only empty app shells render in Chrome | off |
 | `--profile <name>` | render with a saved, signed-in profile | — |
-| `--profile-any-site` | let `--profile` render pages outside the sites it signed in to | off |
+| `--profile-any-site` | let `--profile` render pages and download files outside the sites it signed in to | off |
 | `--delay <ms>`, `--concurrency <n>` | per host; `Crawl-delay` can raise the delay | `1000`, `2` |
 | `--refresh` | revalidate cached pages instead of reusing them | off |
 | `--no-cache` | neither read nor write the disk cache | cache on |
@@ -337,9 +337,12 @@ out.
 A profile is for the sites you signed in to with it. `login` records each site's origin in the
 profile's `trawl.json`, and a crawl with `--profile` stops with exit 2, naming the profile's
 sites, when a start page is on any other origin. A linked page on another origin, which
-`--scope domain` can reach, is left out and listed in `run.json`'s `skipped`. Run `login` again
-with the same `--profile` to add a site, or pass `--profile-any-site` to use the profile
-anyway. A profile made before trawl recorded sites has none yet, so sign in with it once more.
+`--scope domain` can reach, is left out and listed in `run.json`'s `skipped`. An image or file on
+another origin is downloaded in a second Chrome without your sign-in, so one that needs it is
+missed. Run `login` again with the same `--profile` to add a site, or pass `--profile-any-site`
+to use the profile anyway. Add `--refresh` then, because the cache may hold what that site
+answered without the sign-in. A profile made before trawl recorded sites has none yet, so sign
+in with it once more.
 
 With a profile, trawl does not follow links matching `*logout*`, `*signout*`, `*/delete*` or
 `*/unsubscribe*`, on top of your `--skip`, so a crawl does not sign you out or act as you. Pages

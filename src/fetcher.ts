@@ -38,8 +38,11 @@ export interface FetcherOptions {
   /** A `Retry-After` longer than this gives up instead of waiting. */
   maxRetryAfterMs: number
   attempts: number
-  /** Supplies the browser when a host is fetched through Chrome. */
-  renderer: () => Promise<Renderer>
+  /**
+   * Supplies the browser for one URL. The run chooses by the URL whether that is the Chrome
+   * signed in with the profile, so every request through Chrome has to name what it opens.
+   */
+  renderer: (url: string) => Promise<Renderer>
   /** Keeps requests to the run's address classes; null or left out, any address is fetched. */
   addresses?: AddressGuard | null
   signal?: AbortSignal
@@ -157,7 +160,7 @@ export class Fetcher {
     const robotsUrl = `${origin}/robots.txt`
     let rules: RobotsRules
     if (viaBrowser) {
-      const renderer = await this.options.renderer()
+      const renderer = await this.options.renderer(robotsUrl)
       const { status, text } = await host.run<{ status: number | null; text: string }>(() =>
         this.options.signal?.aborted
           ? Promise.resolve({ status: null, text: '' })
@@ -317,7 +320,7 @@ export class Fetcher {
 
     let renderer: Awaited<ReturnType<FetcherOptions['renderer']>>
     try {
-      renderer = await this.options.renderer()
+      renderer = await this.options.renderer(url)
     } catch (error) {
       return { type: 'failed', error: message(error), status: null }
     }
@@ -551,7 +554,7 @@ export class Fetcher {
         if (this.options.signal?.aborted) return INTERRUPTED
         return { type: 'skipped', reason: 'disallowed by robots.txt' }
       }
-      const renderer = await this.options.renderer()
+      const renderer = await this.options.renderer(url)
       let lastError = 'no attempt made'
       let lastStatus: number | null = null
       for (let attempt = 1; attempt <= this.options.attempts; attempt++) {
