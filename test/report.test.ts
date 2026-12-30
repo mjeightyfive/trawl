@@ -26,7 +26,7 @@ function counted(): RunReport {
 }
 
 describe('RunReport', () => {
-  it('writes run.json with the counts, how the run ended and a fixed set of options', async () => {
+  it('writes run.json with the counts, how the run ended and every recorded option', async () => {
     // Raw seeds and no --skip: run.json records the run's normalised seeds and applied patterns.
     const opts = await options({ seeds: ['https://a.test'] })
     const report = counted()
@@ -48,12 +48,22 @@ describe('RunReport', () => {
         maxBytes: 2 * 1024 ** 3,
         browser: false,
         profile: null,
+        profileAnySite: false,
         delayMs: 0,
         concurrency: 4,
         refresh: false,
         ignoreRobots: false,
         allowPrivate: false,
         userAgent: 'test-agent/0',
+        timeoutMs: 10_000,
+        maxPageBytes: 5 * 1024 * 1024,
+        maxFileBytes: 5 * 1024 * 1024,
+        cache: false,
+        cacheMaxBytes: 5 * 1024 ** 3,
+        screenshots: false,
+        backoffMs: 50,
+        maxRetryAfterMs: 5_000,
+        attempts: 4,
       },
       counts: { pages: 2, failed: 1, images: 3, files: 4, tableRows: 5, skipped: 1 },
       capped: true,
@@ -89,13 +99,50 @@ describe('RunReport', () => {
       'maxBytes',
       'browser',
       'profile',
+      'profileAnySite',
       'delayMs',
       'concurrency',
       'refresh',
       'ignoreRobots',
       'allowPrivate',
       'userAgent',
+      'timeoutMs',
+      'maxPageBytes',
+      'maxFileBytes',
+      'cache',
+      'cacheMaxBytes',
+      'screenshots',
+      'backoffMs',
+      'maxRetryAfterMs',
+      'attempts',
     ])
+  })
+
+  it('records whether a cache was used, never its folder, the output folder or a function', async () => {
+    const opts = await options({
+      seeds: ['https://a.test'],
+      cacheDir: '/home-of-someone/cache/trawl',
+      profile: 'work',
+      profileAnySite: true,
+      allowPrivate: true,
+      screenshots: true,
+      signal: new AbortController().signal,
+      resolve: async () => [],
+    })
+    const run = new RunReport().runJson(opts, end)
+    expect(run.options).toMatchObject({
+      cache: true,
+      profile: 'work',
+      profileAnySite: true,
+      allowPrivate: true,
+      screenshots: true,
+    })
+    const text = JSON.stringify(run)
+    expect(text).not.toContain('/home-of-someone')
+    expect(text).not.toContain(opts.outDir)
+    for (const key of ['outDir', 'cacheDir', 'signal', 'renderer', 'resolve', 'log']) {
+      expect(run.options).not.toHaveProperty(key)
+    }
   })
 
   it('gives the crawl its result from the same counts', () => {

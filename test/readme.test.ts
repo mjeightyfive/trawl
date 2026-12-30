@@ -27,12 +27,6 @@ function longOptions(command: string[]): string[] {
 /** Mentions `flag` as itself, not as the start of a longer flag such as --profile-any-site. */
 const mentions = (text: string, flag: string) => new RegExp(`${flag}(?![a-z-])`).test(text)
 
-/**
- * `trawl extract -o` is parsed as the crawl's own -o, so extract ignores it. README does not
- * offer it until that is fixed.
- */
-const NOT_DOCUMENTED = new Set(['extract --out'])
-
 describe('README', () => {
   it.each([
     { name: 'trawl', command: [], heading: 'Crawl', known: '--timeout' },
@@ -48,9 +42,7 @@ describe('README', () => {
     const flags = longOptions(command)
     expect(flags).toContain(known)
     const text = await section(heading)
-    const missing = flags.filter(
-      (flag) => !NOT_DOCUMENTED.has([...command, flag].join(' ')) && !mentions(text, flag),
-    )
+    const missing = flags.filter((flag) => !mentions(text, flag))
     expect(missing).toEqual([])
   })
 

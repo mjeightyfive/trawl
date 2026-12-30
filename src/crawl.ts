@@ -8,7 +8,7 @@ import { Frontier, type LeafLimit } from './frontier.ts'
 import { Hosts, RenderMemory } from './hosts.ts'
 import { Output } from './output.ts'
 import { pagePipeline } from './pipeline.ts'
-import { profileRefusal } from './profiles.ts'
+import { profileRefusal, profileSites } from './profiles.ts'
 import type { Renderer } from './renderer.ts'
 import { RunReport } from './report.ts'
 import type { LeafKind, Scope, Skipped } from './types.ts'
@@ -37,7 +37,7 @@ export interface CrawlOptions {
   maxPages: number
   browser: boolean
   profile: string | null
-  /** Lets the profile render start pages outside its recorded sites (`--profile-any-site`). */
+  /** Lets the profile render pages outside its recorded sites (`--profile-any-site`). */
   profileAnySite?: boolean
   delayMs: number
   concurrency: number
@@ -99,10 +99,18 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
     if (!url) throw new Error(`Not an http(s) URL: ${seed}`)
     return url
   })
+  // A signed-in profile renders only the sites it signed in to: a start page elsewhere stops
+  // the run, and a linked page elsewhere is left out. --profile-any-site lifts both.
+  let signedIn: Set<string> | null = null
   if (options.profile && !options.profileAnySite) {
     const refusal = await profileRefusal(options.profile, seeds)
     if (refusal) throw new Error(refusal)
+    signedIn = new Set(await profileSites(options.profile))
   }
+  const outsideProfile = (url: string) =>
+    signedIn && !signedIn.has(new URL(url).origin)
+      ? `outside the sites of profile "${options.profile}"`
+      : null
   const primaryHost = seeds[0] ? hostOf(seeds[0]) : null
   const output = new Output(options.outDir, primaryHost)
   await output.init()
@@ -172,7 +180,7 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
     maxFiles: options.maxFiles,
     maxBytes: options.maxBytes,
     exclude: options.exclude,
-    knownRefusal: (url) => fetcher.knownRefusal(url),
+    knownRefusal: (url) => outsideProfile(url) ?? fetcher.knownRefusal(url),
     stopping: () => stopping,
     skip: (url, reason) => report.skip(url, reason),
     log: options.log,

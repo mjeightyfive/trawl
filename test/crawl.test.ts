@@ -551,6 +551,23 @@ describe('pages', () => {
       reads.mockRestore()
     }
   })
+
+  it('notes a page body cut at the page byte cap', async () => {
+    server = await startFixture()
+    const opts = await options({ seeds: [`${server.url}/evidence.html`], maxPageBytes: 1024 })
+    await crawl(opts)
+    const [page] = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
+    expect(page).toMatchObject({ via: 'http', error: null })
+    expect(page?.notes).toContain('Page body was over 1024 bytes; only the first 1024 were kept.')
+  })
+
+  it('adds no cut note to a page body under the page byte cap', async () => {
+    server = await startFixture()
+    const opts = await options({ seeds: [`${server.url}/evidence.html`] })
+    await crawl(opts)
+    const [page] = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
+    expect(page?.notes.filter((note) => note.startsWith('Page body was over'))).toEqual([])
+  })
 })
 
 describe('revalidation', () => {
@@ -627,6 +644,18 @@ describe('scope, skip and seeds', () => {
     const result = await crawl(await options({ seeds: [seed], level: 1, scope }))
     expect(visited(server)).toEqual(expected)
     expect(result.pages).toBe(expected.length)
+  })
+
+  it('--scope domain follows links on a start host that is an IP address', async () => {
+    server = await startFixture()
+    const seed = `${server.url}/area/start.html`
+    const result = await crawl(await options({ seeds: [seed], level: 1, scope: 'domain' }))
+    expect(visited(server)).toEqual([
+      '127.0.0.1/area/inside.html',
+      '127.0.0.1/area/start.html',
+      '127.0.0.1/chain/0.html',
+    ])
+    expect(result.pages).toBe(3)
   })
 
   it('leaves out links that match --skip, but never a start page', async () => {
@@ -1163,6 +1192,45 @@ describe('browser tier', () => {
     expect(plain.calls.map((call) => call.url)).toContain('https://example.test/logout')
   })
 
+  it('renders with a profile only on its sites, unless --profile-any-site', async () => {
+    process.env.TRAWL_PROFILES_DIR = await tempDir()
+    await recordSite('work', SEED)
+    const links = [
+      'https://example.test/reports',
+      'https://docs.example.test/guide',
+      'http://example.test/plain',
+    ]
+    const anchors = links.map((href) => `<a href="${href}">${href}</a>`).join('')
+    const html = READY.replace('</main>', `${anchors}</main>`)
+    const settings = { seeds: [SEED], level: 1, scope: 'domain' as const, browser: true }
+
+    const signedIn = fake((url) => (url === SEED ? { html } : {}))
+    const result = await crawl(
+      await options({ ...settings, profile: 'work', renderer: signedIn.renderer }),
+    )
+    expect(signedIn.calls.map((call) => call.url)).toEqual([SEED, 'https://example.test/reports'])
+    const reason = 'outside the sites of profile "work"'
+    expect(result.skipped).toEqual(
+      expect.arrayContaining([
+        { url: 'https://docs.example.test/guide', reason },
+        { url: 'http://example.test/plain', reason },
+      ]),
+    )
+    expect(result.pages).toBe(2)
+
+    // --profile-any-site lifts the binding for linked pages as it does for start pages.
+    const anySite = fake((url) => (url === SEED ? { html } : {}))
+    await crawl(
+      await options({
+        ...settings,
+        profile: 'work',
+        profileAnySite: true,
+        renderer: anySite.renderer,
+      }),
+    )
+    expect(anySite.calls.map((call) => call.url).sort()).toEqual([SEED, ...links].sort())
+  })
+
   it('counts chart screenshots against --max-bytes', async () => {
     const shot = (fill: number) => ({
       kind: 'canvas' as const,
@@ -1317,6 +1385,141 @@ describe('browser tier', () => {
     for (const call of rest) {
       expect(call.at - (first?.at ?? 0)).toBeGreaterThanOrEqual(950)
     }
+  })
+
+  it('skips a linked page whose render lands out of scope', async () => {
+    const html = READY.replace('</main>', '<a href="/out">out</a></main>')
+    const { calls, renderer } = fake((url) => {
+      if (url === SEED) return { html }
+      if (url === 'https://example.test/out') return { finalUrl: 'https://elsewhere.test/landing' }
+      return {}
+    })
+    const opts = await options({ seeds: [SEED], level: 1, browser: true, renderer })
+    const result = await crawl(opts)
+    expect(calls.map((call) => call.url)).toEqual([SEED, 'https://example.test/out'])
+    expect(result.pages).toBe(1)
+    expect(result.skipped).toContainEqual({
+      url: 'https://example.test/out',
+      reason: 'redirected out of scope to https://elsewhere.test/landing',
+    })
+    const pages = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
+    expect(pages.map((page) => page.finalUrl)).toEqual([SEED])
+  })
+
+  it('applies --skip to where the render of a linked page lands', async () => {
+    const html = READY.replace('</main>', '<a href="/out">out</a></main>')
+    const { renderer } = fake((url) => {
+      if (url === SEED) return { html }
+      if (url === 'https://example.test/out') return { finalUrl: 'https://example.test/tag/1' }
+      return {}
+    })
+    const result = await crawl(
+      await options({ seeds: [SEED], level: 1, browser: true, skip: ['/tag/*'], renderer }),
+    )
+    expect(result.pages).toBe(1)
+    expect(result.skipped).toContainEqual({
+      url: 'https://example.test/out',
+      reason: 'redirected to skipped https://example.test/tag/1',
+    })
+  })
+
+  it('follows a seed whose render lands on another host and crawls its links there', async () => {
+    const html = READY.replace('</main>', '<a href="/next">next</a></main>')
+    const lines: string[] = []
+    const { calls, renderer } = fake((url) =>
+      url === SEED ? { html, finalUrl: 'https://elsewhere.test/home' } : {},
+    )
+    const result = await crawl(
+      await options({
+        seeds: [SEED],
+        level: 1,
+        browser: true,
+        renderer,
+        log: (line) => lines.push(line),
+      }),
+    )
+    expect(result.pages).toBe(2)
+    expect(calls.map((call) => call.url)).toEqual([SEED, 'https://elsewhere.test/next'])
+    expect(lines).toContain(
+      `note ${SEED}: redirected to https://elsewhere.test/home; following its links there`,
+    )
+  })
+
+  it('keeps the scope of a profile seed whose render lands on another host', async () => {
+    process.env.TRAWL_PROFILES_DIR = await tempDir()
+    await recordSite('work', SEED)
+    const html = READY.replace('</main>', '<a href="/next">next</a></main>')
+    const lines: string[] = []
+    const { calls, renderer } = fake((url) =>
+      url === SEED ? { html, finalUrl: 'https://elsewhere.test/home' } : {},
+    )
+    const result = await crawl(
+      await options({
+        seeds: [SEED],
+        level: 1,
+        browser: true,
+        profile: 'work',
+        renderer,
+        log: (line) => lines.push(line),
+      }),
+    )
+    expect(result.pages).toBe(1)
+    expect(calls.map((call) => call.url)).toEqual([SEED])
+    expect(lines).toContain(
+      `note ${SEED}: redirected to https://elsewhere.test/home; with a profile, links stay in the start page's scope`,
+    )
+  })
+
+  it('skips a linked app shell whose render lands out of scope', async () => {
+    server = await startFixture()
+    const { calls, renderer } = fake(() => ({ finalUrl: 'https://elsewhere.test/landing' }))
+    const opts = await options({
+      seeds: [`${server.url}/away.html?to=${encodeURIComponent('/app-shell.html')}`],
+      level: 1,
+      renderer,
+    })
+    const result = await crawl(opts)
+    const shell = `${server.url}/redirect?to=${encodeURIComponent('/app-shell.html')}`
+    expect(calls.map((call) => call.url)).toEqual([shell])
+    expect(result.pages).toBe(1)
+    expect(result.skipped).toContainEqual({
+      url: shell,
+      reason: 'redirected out of scope to https://elsewhere.test/landing',
+    })
+    const pages = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
+    expect(pages.map((page) => page.via)).toEqual(['http'])
+  })
+
+  it('follows a seed whose app shell renders onto another host and crawls its links there', async () => {
+    server = await startFixture()
+    // A sibling host on the same server, so the linked page is there to fetch over HTTP.
+    const sibling = `http://docs.trawl.localhost:${new URL(server.url).port}`
+    const html = READY.replace('</main>', '<a href="/chain/1.html">next</a></main>')
+    const seed = `${server.url}/app-shell.html`
+    const { calls, renderer } = fake(() => ({ html, finalUrl: `${sibling}/home` }))
+    const opts = await options({ seeds: [seed], level: 1, renderer })
+    await crawl(opts)
+    const pages = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
+    expect(calls.map((call) => call.url)).toEqual([seed])
+    expect(pages.map((page) => [page.finalUrl, page.via])).toEqual([
+      [`${sibling}/home`, 'browser'],
+      [`${sibling}/chain/1.html`, 'http'],
+    ])
+  })
+
+  it('drops the HTTP cut note when an app shell is rendered instead', async () => {
+    server = await startFixture()
+    const { calls, renderer } = fake(() => ({}))
+    const opts = await options({
+      seeds: [`${server.url}/app-shell.html`],
+      maxPageBytes: 300,
+      renderer,
+    })
+    await crawl(opts)
+    const [page] = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
+    expect(calls).toHaveLength(1)
+    expect(page?.via).toBe('browser')
+    expect(page?.notes.filter((note) => note.startsWith('Page body was over'))).toEqual([])
   })
 })
 

@@ -62,6 +62,31 @@ export function pagePipeline(context: PipelineContext) {
     return fail(task, outcome.status ?? 0, outcomeReason(outcome))
   }
 
+  /**
+   * Where a page landed, after the redirects HTTP or Chrome followed. A linked page that lands
+   * on a --skip pattern or out of scope is not this crawl's to write, so the reason to skip it
+   * comes back. A seed's landing becomes the scope for its links, so the seed comes back.
+   */
+  const landing = (
+    task: PageTask,
+    finalUrl: string,
+    seed: string,
+  ): { skip: string } | { seed: string } => {
+    if (finalUrl === task.url) return { seed }
+    if (task.depth > 0 && skip(finalUrl)) return { skip: `redirected to skipped ${finalUrl}` }
+    if (inScope(finalUrl, seed, options.scope)) return { seed }
+    if (task.depth > 0) return { skip: `redirected out of scope to ${finalUrl}` }
+    // A signed-in profile is bound to the sites it logged in to, so its seed keeps its scope.
+    if (options.profile) {
+      options.log(
+        `note ${task.url}: redirected to ${finalUrl}; with a profile, links stay in the start page's scope`,
+      )
+      return { seed }
+    }
+    options.log(`note ${task.url}: redirected to ${finalUrl}; following its links there`)
+    return { seed: finalUrl }
+  }
+
   const saveLeaf = async (kind: LeafKind, response: FetchedResponse, context: LeafContext) => {
     if (!frontier.admitLeaf(response.url, response.body.byteLength)) return
     if (kind === 'images') {
@@ -143,8 +168,9 @@ export function pagePipeline(context: PipelineContext) {
     let via: Via = 'http'
     let cached = false
     let shots: Screenshot[] = []
-    // What the browser noted about the render, such as a skipped screenshot or a cut page.
-    let renderNotes: string[] = []
+    // What the fetch or the browser noted about the page, such as a cut body or a skipped
+    // screenshot. A render replaces the HTTP fetch's notes along with its HTML.
+    let notes: string[] = []
     // A seed that redirects to another site crawls that site instead.
     let seed = task.seed
 
@@ -158,9 +184,15 @@ export function pagePipeline(context: PipelineContext) {
       ;({ html, status } = outcome.result)
       finalUrl = normalizeUrl(outcome.result.finalUrl) ?? task.url
       shots = outcome.result.screenshots
-      renderNotes = outcome.result.notes ?? []
+      notes = outcome.result.notes ?? []
       via = 'browser'
       if (status >= 400) return fail(task, status, `HTTP ${status}`)
+      const landed = landing(task, finalUrl, seed)
+      if ('skip' in landed) {
+        report.skip(task.url, landed.skip)
+        return
+      }
+      seed = landed.seed
     } else {
       // A file-named start page in a browser run downloads through Chrome, as a leaf does.
       const fetchPage = options.browser ? fetcher.download.bind(fetcher) : fetcher.get.bind(fetcher)
@@ -188,17 +220,17 @@ export function pagePipeline(context: PipelineContext) {
         await saveLeaf(kind, response, { page: task.parent ?? task.url })
         return
       }
-      // A redirect can leave the site. A seed's landing becomes the scope for its links; a
-      // linked page that lands out of scope is not this crawl's to write.
-      if (finalUrl !== task.url && !inScope(finalUrl, seed, options.scope)) {
-        if (task.depth > 0) {
-          report.skip(task.url, `redirected out of scope to ${finalUrl}`)
-          return
-        }
-        options.log(`note ${task.url}: redirected to ${finalUrl}; following its links there`)
-        seed = finalUrl
+      const landed = landing(task, finalUrl, seed)
+      if ('skip' in landed) {
+        report.skip(task.url, landed.skip)
+        return
       }
+      seed = landed.seed
       html = decodeHtml(response.body, response.contentType)
+      if (response.truncated) {
+        const max = options.maxPageBytes
+        notes = [`Page body was over ${max} bytes; only the first ${max} were kept.`]
+      }
     }
 
     // A redirect to a page already written is a duplicate before any extraction or render.
@@ -219,8 +251,14 @@ export function pagePipeline(context: PipelineContext) {
       if (outcome.type === 'ok' && outcome.result.status < 400) {
         await renderMemory.add(host)
         finalUrl = normalizeUrl(outcome.result.finalUrl) ?? task.url
+        const landed = landing(task, finalUrl, seed)
+        if ('skip' in landed) {
+          report.skip(task.url, landed.skip)
+          return
+        }
+        seed = landed.seed
         shots = outcome.result.screenshots
-        renderNotes = outcome.result.notes ?? []
+        notes = outcome.result.notes ?? []
         via = 'browser'
         cached = false
         extracted = await extractDocument(outcome.result.html, finalUrl)
@@ -253,7 +291,7 @@ export function pagePipeline(context: PipelineContext) {
     report.tableRows += extracted.tables.reduce((sum, table) => sum + table.rows.length, 0)
     const { url, depth, parent } = task
     const source = { url, finalUrl, depth, parent, status, via, cached }
-    const record = toPageRecord(source, extracted, tables, renderNotes)
+    const record = toPageRecord(source, extracted, tables, notes)
     await output.writePage(record)
     report.pages++
     options.log(`${status} ${via}${cached ? ' cached' : ''} ${finalUrl}`)

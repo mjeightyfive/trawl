@@ -113,7 +113,7 @@ trawl https://example.com --level 1 --exclude files,images --skip '/tag/*'
 | `--browser` | render every page in Chrome | on |
 | `--http` | fetch pages over HTTP; only empty app shells render in Chrome | off |
 | `--profile <name>` | render with a saved, signed-in profile | — |
-| `--profile-any-site` | let `--profile` render start pages outside the sites it signed in to | off |
+| `--profile-any-site` | let `--profile` render pages outside the sites it signed in to | off |
 | `--delay <ms>`, `--concurrency <n>` | per host; `Crawl-delay` can raise the delay | `1000`, `2` |
 | `--refresh` | revalidate cached pages instead of reusing them | off |
 | `--no-cache` | neither read nor write the disk cache | cache on |
@@ -179,8 +179,11 @@ The fields of each file:
   not be read.
 - **`run.json`**: `tool`, `version`, `startedAt`, `finishedAt`, `durationMs`, `options` (the
   run's `seeds`, `level`, `exclude`, `skip` with a profile's own patterns, `scope`, `maxPages`,
-  `maxFiles`, `maxBytes`, `browser`, `profile`, `delayMs`, `concurrency`, `refresh`,
-  `ignoreRobots`, `allowPrivate` and `userAgent` — the User-Agent that was sent: with
+  `maxFiles`, `maxBytes`, `browser`, `profile`, `profileAnySite`, `delayMs`,
+  `concurrency`, `refresh`, `ignoreRobots`, `allowPrivate`, `timeoutMs`, `maxPageBytes`,
+  `maxFileBytes`, `cache` (whether the disk cache was used; its folder is not recorded),
+  `cacheMaxBytes`, `screenshots` (on with `--ocr`), `backoffMs`, `maxRetryAfterMs`, `attempts`
+  and `userAgent` — the User-Agent that was sent: with
   `--http`, `trawl/<version> (+https://github.com/mjeightyfive/trawl)` or the `--user-agent`
   value; in Chrome, Chrome's own string with ` trawl/<version> (+https://github.com/mjeightyfive/trawl)`
   on the end, or Chrome's own alone with `--profile`),
@@ -333,9 +336,10 @@ out.
 
 A profile is for the sites you signed in to with it. `login` records each site's origin in the
 profile's `trawl.json`, and a crawl with `--profile` stops with exit 2, naming the profile's
-sites, when a start page is on any other origin. Run `login` again with the same `--profile` to
-add a site, or pass `--profile-any-site` to use the profile anyway. A profile made before trawl
-recorded sites has none yet, so sign in with it once more.
+sites, when a start page is on any other origin. A linked page on another origin, which
+`--scope domain` can reach, is left out and listed in `run.json`'s `skipped`. Run `login` again
+with the same `--profile` to add a site, or pass `--profile-any-site` to use the profile
+anyway. A profile made before trawl recorded sites has none yet, so sign in with it once more.
 
 With a profile, trawl does not follow links matching `*logout*`, `*signout*`, `*/delete*` or
 `*/unsubscribe*`, on top of your `--skip`, so a crawl does not sign you out or act as you. Pages
@@ -351,9 +355,9 @@ trawl extract page.html --url https://example.com/report
 Runs the same extraction on HTML saved from a browser ("Save Page As"), SingleFile or monolith,
 and reads the original address from the file. `--url <url>` gives the address when a single
 file does not record it, and then a file without an `.html` extension is read too. The output
-goes to `./trawl-out/extract-<time>`: pages, `pages.jsonl` and tables as a crawl writes them,
-and a `run.json` that lists each file with its address, the counts and the files that failed. One file that cannot be read does not
-stop the rest.
+goes to `-o, --out <dir>`, else `./trawl-out/extract-<time>`: pages, `pages.jsonl` and tables
+as a crawl writes them, and a `run.json` that lists each file with its address, the counts and
+the files that failed. One file that cannot be read does not stop the rest.
 
 ## Text in images
 
@@ -392,7 +396,7 @@ series.
 |---|---|
 | `0` | the run finished, even if pages other than the start pages failed; `run.json` lists them |
 | `1` | a start page failed or was skipped (by robots.txt or a challenge, say); `--ocr` failed after the crawl; `trawl extract` could not read one of its files; `trawl ocr` failed |
-| `2` | a usage error, found before any request: an unknown option or a bad value, a start page or `login` URL that is not http(s), an unreadable `TRAWL_CACHE_MAX_BYTES`, a bad `--profile` name or a start page outside the profile's sites, `--ocr` with no OCR engine installed, or a `trawl extract` path that does not exist or holds no HTML files |
+| `2` | a usage error, found before any request: an unknown option or a bad value, a start page or `login` URL that is not http(s), an unreadable `TRAWL_CACHE_MAX_BYTES`, a bad `--profile` name or a start page outside the profile's sites, `--ocr` or `trawl ocr` with no OCR engine installed (or not the one `--engine` names), a `trawl ocr` folder that does not exist, or a `trawl extract` path that does not exist or holds no HTML files |
 | `130` | stopped with Ctrl-C: the first press lets requests in flight finish and writes `run.json`, a second quits at once |
 
 A start page that failed makes the run exit 1 even when it was then stopped with Ctrl-C.

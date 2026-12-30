@@ -81,6 +81,9 @@ const program = new Command()
   .description('Crawl a site to a set depth and keep its text and data.')
   .version(VERSION)
   .showHelpAfterError()
+  // An option after a subcommand's name is that subcommand's, even where the crawl has one
+  // of the same name (login --profile, extract -o).
+  .enablePositionalOptions()
   .exitOverride((error) => {
     if (error.code === 'commander.helpDisplayed' || error.code === 'commander.version')
       process.exit(0)
@@ -116,7 +119,7 @@ program
   .option('--browser', 'render every page in Chrome (the default)', false)
   .option('--http', 'fetch pages over HTTP; only empty app shells render in Chrome', false)
   .option('--profile <name>', 'render with a saved, signed-in profile (implies --browser)')
-  .option('--profile-any-site', 'let --profile render start pages outside its sites', false)
+  .option('--profile-any-site', 'let --profile render pages outside its sites', false)
   .option('--delay <ms>', 'gap between requests to one host', integer(0), 1000)
   .option('--concurrency <n>', 'requests in flight per host', integer(1), 2)
   .option('--refresh', 'revalidate cached responses', false)
@@ -287,14 +290,32 @@ program
   .option('--lang <codes>', 'tesseract languages, e.g. eng or eng+fin', 'eng')
   .option('--limit <n>', 'at most this many images', integer(1))
   .action(async (dir: string, options) => {
-    const { runOcr } = await import('./ocr.ts')
-    await runOcr({
-      dir: resolve(dir),
-      engine: options.engine,
-      lang: options.lang,
-      limit: options.limit,
-      log,
-    })
+    const info = await stat(dir).catch(() => null)
+    if (!info?.isDirectory()) {
+      log(info ? `Not a folder: ${dir}` : `No such folder: ${dir}`)
+      process.exit(2)
+    }
+    const { findEngine, NO_ENGINE, runOcr } = await import('./ocr.ts')
+    if (!(await findEngine(options.engine))) {
+      log(
+        options.engine === 'auto'
+          ? NO_ENGINE
+          : `OCR engine "${options.engine}" is not available here.`,
+      )
+      process.exit(2)
+    }
+    try {
+      await runOcr({
+        dir: resolve(dir),
+        engine: options.engine,
+        lang: options.lang,
+        limit: options.limit,
+        log,
+      })
+    } catch (error) {
+      log(`OCR failed: ${error instanceof Error ? error.message : String(error)}`)
+      process.exitCode = 1
+    }
   })
 
 await program.parseAsync()

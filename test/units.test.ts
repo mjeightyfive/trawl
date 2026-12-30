@@ -84,10 +84,23 @@ describe('inScope', () => {
     expect(inScope(url, seed, scope)).toBe(expected)
   })
 
-  // Known bug, not fixed here: tldts finds no registrable domain for an IP address or
-  // localhost, so --scope domain there follows no link at all, not even on the seed's host.
-  it.fails('keeps the start host in scope with --scope domain when it is an IP address', () => {
-    expect(inScope('http://127.0.0.1:8080/a', 'http://127.0.0.1:8080/', 'domain')).toBe(true)
+  // A host with no registrable domain (an IP address, localhost, a single-label name, a bare
+  // public suffix) is its own site under --scope domain.
+  it.each([
+    ['http://127.0.0.1:8080/a', 'http://127.0.0.1:8080/', true],
+    ['http://127.0.0.1:9090/a', 'http://127.0.0.1:8080/', true],
+    ['http://127.0.0.2:8080/a', 'http://127.0.0.1:8080/', false],
+    ['http://[::1]:8080/a', 'http://[::1]:8080/', true],
+    ['http://[::2]:8080/a', 'http://[::1]:8080/', false],
+    ['http://localhost:3000/a', 'http://localhost:3000/', true],
+    ['http://localhost:3000/a', 'http://127.0.0.1:3000/', false],
+    ['http://docs.localhost:3000/a', 'http://localhost:3000/', false],
+    ['http://intranet/a', 'http://intranet/', true],
+    ['https://github.io/a', 'https://github.io/', true],
+    ['https://user.github.io/', 'https://github.io/', false],
+    ['https://example.com/', 'http://127.0.0.1/', false],
+  ])('%s from %s with --scope domain → %s', (url, start, expected) => {
+    expect(inScope(url, start, 'domain')).toBe(expected)
   })
 })
 

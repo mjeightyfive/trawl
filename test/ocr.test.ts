@@ -366,3 +366,54 @@ describe('trawl --ocr', () => {
     expect(ran.code).toBe(1)
   })
 })
+
+describe('trawl ocr', () => {
+  /** Runs `trawl ocr` with a temporary cache and `env` added, resolving to its exit and stderr. */
+  async function ocr(args: string[], env: Record<string, string> = {}) {
+    const cache = { TRAWL_CACHE_DIR: await tempDir() }
+    return runCli(process.execPath, [CLI, 'ocr', ...args], {
+      env: { ...process.env, ...cache, ...env },
+    }).then(
+      ({ stderr }) => ({ code: 0, stderr }),
+      (error: { code?: number; stderr?: string }) => ({
+        code: error.code,
+        stderr: error.stderr ?? '',
+      }),
+    )
+  }
+
+  it.each([
+    ['no OCR engine', [], NO_ENGINE],
+    [
+      'no tesseract for --engine tesseract',
+      ['--engine', 'tesseract'],
+      'OCR engine "tesseract" is not available here.',
+    ],
+  ])('exits 2 in one line with %s', async (_case, extra, message) => {
+    // An empty PATH hides every engine.
+    const ran = await ocr([await chartDir(['aaaaaaaaaaaa']), ...extra], { PATH: await tempDir() })
+    expect(ran).toEqual({ code: 2, stderr: `${message}\n` })
+  })
+
+  it('exits 2 on a folder that does not exist, and on a file', async () => {
+    const env = { PATH: await tempDir() }
+    const missing = join(await tempDir(), 'nowhere')
+    expect(await ocr([missing], env)).toEqual({ code: 2, stderr: `No such folder: ${missing}\n` })
+    const file = join(await tempDir(), 'file')
+    await writeFile(file, '')
+    expect(await ocr([file], env)).toEqual({ code: 2, stderr: `Not a folder: ${file}\n` })
+  })
+
+  it('reports a failure in one line and exits 1', async () => {
+    const bin = await tempDir()
+    await fakeTool(bin, 'tesseract', 'exit 1')
+    // A cache folder under a plain file cannot be made, so OCR fails before reading.
+    const blocker = join(await tempDir(), 'file')
+    await writeFile(blocker, '')
+    const dir = await chartDir(['aaaaaaaaaaaa'])
+    const ran = await ocr([dir, '--engine', 'tesseract'], { PATH: bin, TRAWL_CACHE_DIR: blocker })
+    expect(ran.stderr).toMatch(/^OCR failed: ENOTDIR/m)
+    expect(ran.stderr).not.toMatch(/^\s+at /m)
+    expect(ran.code).toBe(1)
+  })
+})

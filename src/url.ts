@@ -134,15 +134,19 @@ export function hostOf(url: string): string {
   return new URL(url).host
 }
 
+/**
+ * The registrable domain of a host name. An IP address, `localhost`, a single-label name or a
+ * bare public suffix has none, so it stands for itself.
+ */
+function siteOf(hostname: string): string {
+  return getDomain(hostname, { allowPrivateDomains: true }) ?? hostname
+}
+
 /** Whether a page URL belongs to the site the seed started. */
 export function inScope(url: string, seed: string, scope: Scope): boolean {
   const target = new URL(url)
   const start = new URL(seed)
-  if (scope === 'domain') {
-    const options = { allowPrivateDomains: true }
-    const domain = getDomain(target.hostname, options)
-    return domain !== null && domain === getDomain(start.hostname, options)
-  }
+  if (scope === 'domain') return siteOf(target.hostname) === siteOf(start.hostname)
   if (bareHost(target.host) !== bareHost(start.host)) return false
   if (scope === 'host') return true
   const prefix = start.pathname.endsWith('/')

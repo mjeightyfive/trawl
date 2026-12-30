@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TRAWL_USER_AGENT } from '../src/crawl.ts'
@@ -63,7 +63,10 @@ async function waitFor(ready: () => boolean): Promise<void> {
 describe('trawl exit codes', () => {
   it('exits 0 for a good start page with --http and records it in run.json', async () => {
     const out = join(await tempDir(), 'out')
-    const { code, stderr } = await trawl([`${site.url}/chain/0.html`, '--http', '-o', out])
+    // An empty TRAWL_CACHE_MAX_BYTES means the default, whatever the shell running the tests set.
+    const { code, stderr } = await trawl([`${site.url}/chain/0.html`, '--http', '-o', out], {
+      TRAWL_CACHE_MAX_BYTES: '',
+    })
     expect(stderr).toMatch(/^1 pages, 0 images, 0 files, 0 failed$/m)
     expect(code).toBe(0)
     const run = JSON.parse(await readFile(join(out, 'run.json'), 'utf8'))
@@ -78,12 +81,22 @@ describe('trawl exit codes', () => {
       maxBytes: 2147483648,
       browser: false,
       profile: null,
+      profileAnySite: false,
       delayMs: 1000,
       concurrency: 2,
       refresh: false,
       ignoreRobots: false,
       allowPrivate: false,
       userAgent: TRAWL_USER_AGENT,
+      timeoutMs: 30000,
+      maxPageBytes: 20971520,
+      maxFileBytes: 52428800,
+      cache: true,
+      cacheMaxBytes: 5368709120,
+      screenshots: false,
+      backoffMs: 1000,
+      maxRetryAfterMs: 120000,
+      attempts: 4,
     })
   })
 
@@ -248,5 +261,40 @@ describe('trawl exit codes', () => {
     const run = JSON.parse(await readFile(join(out, 'run.json'), 'utf8'))
     expect(run.interrupted).toBe(true)
     expect(site.hits('/busy')).toBe(before + 1)
+  })
+
+  it('gives trawl login its own --profile', async () => {
+    // A profiles folder under a plain file cannot be made, so login stops before opening
+    // Chrome, naming the profile folder it tried.
+    const blocker = join(await tempDir(), 'file')
+    await writeFile(blocker, '')
+    const { code, stderr } = await trawl(['login', 'https://example.test/', '--profile', 'work'], {
+      TRAWL_PROFILES_DIR: blocker,
+    })
+    expect(stderr).toContain(`mkdir '${join(blocker, 'work')}'`)
+    expect(code).toBe(1)
+  })
+
+  it.each([
+    ['after the paths', (dir: string, out: string) => ['extract', dir, '-o', out]],
+    ['before the paths', (dir: string, out: string) => ['extract', '-o', out, dir]],
+  ])('writes trawl extract -o %s to that folder', async (_case, args) => {
+    const dir = await tempDir()
+    await copyFile(
+      join(import.meta.dirname, 'fixtures', 'saved', 'evidence.html'),
+      join(dir, 'evidence.html'),
+    )
+    const out = join(await tempDir(), 'out')
+    const { code, stderr } = await trawl(args(dir, out))
+    expect(stderr).toContain(`Output: ${out}`)
+    expect(code).toBe(0)
+    const run = JSON.parse(await readFile(join(out, 'run.json'), 'utf8'))
+    expect(run.counts.pages).toBe(1)
+  })
+
+  it('exits 2 on a crawl option given to trawl extract', async () => {
+    const { code, stderr } = await trawl(['extract', await tempDir(), '--level', '1'])
+    expect(stderr).toContain("unknown option '--level'")
+    expect(code).toBe(2)
   })
 })
