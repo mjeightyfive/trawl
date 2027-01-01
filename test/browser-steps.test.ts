@@ -620,11 +620,14 @@ it.skipIf(!chrome)(
 )
 
 describe.skipIf(!chrome)('a signed-in page that redirects to another site', () => {
-  it('never takes the sign-in there', async () => {
+  /** A site of the profile that signs it in with every answer, and the site `/go` leads to. */
+  const signedInSite = async () => {
     const other = await site((path, res) =>
       path === '/landing' ? html(res, '<p>Another site.</p>') : undefined,
     )
     const own = await site((path, res) => {
+      // Cookies ignore the port, so Chrome would send this one to both sites.
+      res.setHeader('set-cookie', 'session=ok; Path=/')
       if (path === '/start') return html(res, links('/go'))
       if (path !== '/go') return
       res.writeHead(302, { location: `${other.url}/landing` }).end()
@@ -632,30 +635,36 @@ describe.skipIf(!chrome)('a signed-in page that redirects to another site', () =
     })
     process.env.TRAWL_PROFILES_DIR = await tempDir()
     await recordSite('test', own.url)
+    const signedIn = { browser: true, profile: 'test', userAgent: null }
+    return { own, other, signedIn }
+  }
+
+  it('is not followed there when it is a link', async () => {
+    const { own, other, signedIn } = await signedInSite()
+    const linked = await run(`${own.url}/start`, { ...signedIn, scope: 'domain' })
+    expect(linked.written).toEqual(['/start'])
+    expect(linked.skipped).toEqual([['/go', 'outside the sites of profile "test"']])
+    expect(own.seen.at(-1)).toMatchObject({ path: '/go', cookie: 'session=ok' })
+    expect(other.seen).toEqual([])
+  })
+
+  it('is written without the sign-in when it is a start page', async () => {
+    const { own, other, signedIn } = await signedInSite()
+    // A cookie on disk, as `trawl login` leaves it. The Chrome for the other site must not have it.
     const context = await chromium.launchPersistentContext(profileDir('test'), {
       channel: 'chrome',
       headless: true,
     })
-    // Cookies ignore the port, so Chrome would send this one to both sites.
     const expires = Math.floor(Date.now() / 1000) + 3600
-    await context.addCookies([{ name: 'session', value: 'ok', url: own.url, expires }])
+    await context.addCookies([{ name: 'saved', value: 'yes', url: own.url, expires }])
     await context.close()
-    const signedIn = {
-      browser: true,
-      profile: 'test',
-      scope: 'domain' as const,
-      userAgent: null,
-    }
 
-    const linked = await run(`${own.url}/start`, signedIn)
-    expect(linked.written).toEqual(['/start'])
-    expect(linked.skipped).toEqual([['/go', 'outside the sites of profile "test"']])
-    expect(other.seen).toEqual([])
-
-    // A start page that lands elsewhere is written, as before, but without the sign-in.
     const started = await run(`${own.url}/go`, { ...signedIn, level: 0 })
     expect(started.written).toEqual(['/landing'])
+    expect(own.seen.at(-1)?.path).toBe('/go')
+    expect(own.seen.at(-1)?.cookie).toContain('saved=yes')
     expect(own.seen.at(-1)?.cookie).toContain('session=ok')
+    expect(other.hits('/landing')).toBe(1)
     expect(other.seen.map((request) => request.cookie).filter(Boolean)).toEqual([])
   })
 })

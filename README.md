@@ -38,7 +38,8 @@ accounts. trawl never bypasses a bot check.
 
 ## Limitations
 
-macOS is the tested platform, Linux is untested, and Windows is not supported.
+The tests run on macOS and Linux. Apple Vision and the quarantine flag on downloads exist on macOS
+only. Windows is not supported.
 
 ## Quick guide
 

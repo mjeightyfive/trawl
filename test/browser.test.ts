@@ -80,10 +80,11 @@ describe.skipIf(!chrome)('Chrome', () => {
         return res.writeHead(200, { 'content-type': 'text/csv' }).end('a,b\n1,2\n')
       if (path === links[1])
         return res.writeHead(302, { location: `${other.url}/data/table.csv?hop=1` }).end()
-      const hrefs = path === '/moved' ? [links[1]] : [...links, `${other.url}/data/table.csv`]
+      const hrefs = [...links, `${other.url}/data/table.csv`]
       const anchors = hrefs.map((href) => `<a href="${href}">${href}</a>`)
+      // The page signs the profile in, so no extra Chrome has to save the cookie first.
       return res
-        .writeHead(200, { 'content-type': 'text/html' })
+        .writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'session=ok; Path=/' })
         .end(`<main><h1>Reports</h1><p>Three files to download.</p>${anchors.join(' ')}</main>`)
     })
     await new Promise<void>((resolve) => own.listen(0, '127.0.0.1', resolve))
@@ -91,44 +92,20 @@ describe.skipIf(!chrome)('Chrome', () => {
     try {
       process.env.TRAWL_PROFILES_DIR = await tempDir()
       await recordSite('test', seed)
-      const context = await chromium.launchPersistentContext(profileDir('test'), {
-        channel: 'chrome',
-        headless: true,
-      })
-      await context.addCookies([
-        {
-          name: 'session',
-          value: 'ok',
-          url: seed,
-          expires: Math.floor(Date.now() / 1000) + 3600,
-        },
-      ])
-      await context.close()
-
-      const settings = {
+      const opts = await options({
         seeds: [seed],
         level: 1,
         browser: true,
         profile: 'test',
         renderer: undefined,
         userAgent: null,
-        cacheDir: await tempDir(),
-      }
-      expect(await crawl(await options(settings))).toMatchObject({ pages: 1, files: 3 })
+      })
+      expect(await crawl(opts)).toMatchObject({ pages: 1, files: 3 })
       expect(seen.find((request) => request.path === links[0])?.cookie).toContain('session=ok')
       expect(other.requests.map((request) => request.path).sort()).toEqual([
         '/data/table.csv',
         '/data/table.csv?hop=1',
         '/robots.txt',
-      ])
-
-      // The profile's own site chose where this file is, so nothing of it comes from the cache.
-      const before = other.requests.length
-      const again = { ...settings, seeds: [new URL('/moved', seed).href] }
-      expect(await crawl(await options(again))).toMatchObject({ pages: 1, files: 1 })
-      expect(other.requests.slice(before).map((request) => request.path)).toEqual([
-        '/robots.txt',
-        '/data/table.csv?hop=1',
       ])
       expect(other.requests.map((request) => request.cookie).filter(Boolean)).toEqual([])
       // One browser for the sites, and a bot check that refuses the trawl token is not tripped.

@@ -253,12 +253,16 @@ describe('a download through a stand-in for Chrome', () => {
     extra: Partial<Parameters<typeof options>[0]> = {},
   ) => {
     const asked: string[] = []
+    let robots = 0
     const page = '<main><h1>Files</h1><a href="/a.csv">a</a></main>'
     const renderer = async (): Promise<Renderer> => ({
       render: async (url) => ({ status: 200, finalUrl: url, html: page, screenshots: [] }),
       fetchBytes: async (url): Promise<FetchedBytes> => {
         const path = new URL(url).pathname
-        if (path === '/robots.txt') return { status: 404, headers: {}, body: Buffer.alloc(0) }
+        if (path === '/robots.txt') {
+          robots++
+          return { status: 200, headers: {}, body: Buffer.from('User-agent: *\nAllow: /\n') }
+        }
         asked.push(path)
         const file = { status: 200, headers: { 'content-type': 'text/csv' } }
         return { ...file, body: Buffer.from('1,2\n'), ...answer(path) }
@@ -269,15 +273,16 @@ describe('a download through a stand-in for Chrome', () => {
     const settings = { seeds, level: 1, browser: true, allowPrivate: true, renderer }
     const opts = await options({ ...settings, ...extra })
     const { skipped } = await crawl(opts)
-    return { asked, skipped, files: await jsonl<FileRow>(join(opts.outDir, 'files.jsonl')) }
+    const files = await jsonl<FileRow>(join(opts.outDir, 'files.jsonl'))
+    return { asked, robots, skipped, files }
   }
 
-  it('comes from the cache in a later run, and is asked for again under --refresh', async () => {
+  it('comes from the cache in a later run, unlike robots.txt, but not under --refresh', async () => {
     const cacheDir = await tempDir()
     await run(() => ({}), { cacheDir })
     const changed = () => ({ body: Buffer.from('1,2\n3,4\n') })
     const later = await run(changed, { cacheDir })
-    expect(later).toMatchObject({ asked: [], files: [{ bytes: 4 }] })
+    expect(later).toMatchObject({ asked: [], robots: 1, files: [{ bytes: 4 }] })
     const refreshed = await run(changed, { cacheDir, refresh: true })
     expect(refreshed).toMatchObject({ asked: ['/a.csv'], files: [{ bytes: 8 }] })
   })
@@ -289,6 +294,7 @@ describe('a download through a stand-in for Chrome', () => {
     const later = await run(pdf, { cacheDir, exclude: parseKinds('files') })
     expect(later).toEqual({
       asked: [],
+      robots: 1,
       files: [],
       skipped: [{ url: 'https://example.test/a.csv', reason: 'excluded files' }],
     })
