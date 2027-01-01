@@ -1,5 +1,5 @@
 import type { Paywalled, TableRecord } from '../types.ts'
-import { squash, visibleText } from './text.ts'
+import { squash, textBeside, textOutsideTables, visibleText } from './text.ts'
 
 /** Headings above each element, outermost first, computed in one pass over the document. */
 export function headingPaths(doc: Document, selector: string): Map<Element, string[]> {
@@ -30,9 +30,18 @@ function cellsOf(row: Element): Element[] {
   return [...row.children].filter((cell) => /^(TD|TH)$/i.test(cell.tagName))
 }
 
-function span(cell: Element, name: string): number {
-  const value = Number.parseInt(cell.getAttribute(name) ?? '1', 10)
-  return Number.isFinite(value) && value > 0 ? Math.min(value, 100) : 1
+const MAX_COLSPAN = 100
+
+function columnSpan(cell: Element): number {
+  const value = Number.parseInt(cell.getAttribute('colspan') ?? '1', 10)
+  return value > 0 ? Math.min(value, MAX_COLSPAN) : 1
+}
+
+/** Rows a cell reaches down. HTML reads 0 as "to the end of this part of the table". */
+function rowSpan(cell: Element): number {
+  const value = Number.parseInt(cell.getAttribute('rowspan') ?? '1', 10)
+  if (value === 0) return Number.POSITIVE_INFINITY
+  return value > 0 ? value : 1
 }
 
 /** Lay a table out as a grid, repeating values that span rows or columns. */
@@ -40,10 +49,13 @@ function grid(table: Element): { cells: string[][]; headerRows: number } {
   const rows = rowsOf(table)
   const cells: string[][] = []
   const carried = new Map<number, { text: string; left: number }>()
-  let headerRows = 0
-  let headerDone = false
+  const started = new Set<number>()
+  let part: Element | null = null
 
-  rows.forEach((row, r) => {
+  for (const row of rows) {
+    // A rowspan ends with its thead, tbody or tfoot.
+    if (row.parentElement !== part) carried.clear()
+    part = row.parentElement
     const out: string[] = []
     let column = 0
     const take = () => {
@@ -59,8 +71,9 @@ function grid(table: Element): { cells: string[][]; headerRows: number } {
     for (const cell of cellsOf(row)) {
       take()
       const text = visibleText(cell)
-      const colspan = span(cell, 'colspan')
-      const rowspan = span(cell, 'rowspan')
+      const colspan = columnSpan(cell)
+      const rowspan = rowSpan(cell)
+      started.add(column)
       for (let i = 0; i < colspan; i++) {
         out[column] = text
         if (rowspan > 1) carried.set(column, { text, left: rowspan - 1 })
@@ -77,17 +90,21 @@ function grid(table: Element): { cells: string[][]; headerRows: number } {
       if (carry.left === 0) carried.delete(col)
     }
     cells.push(Array.from(out, (value) => value ?? ''))
+  }
 
-    const inHead = row.parentElement?.tagName.toUpperCase() === 'THEAD'
-    const allHeaders = cellsOf(row).length > 0 && cellsOf(row).every((c) => /^TH$/i.test(c.tagName))
-    if (!headerDone && (inHead || (r === headerRows && allHeaders))) headerRows = r + 1
-    else headerDone = true
-  })
-  return { cells, headerRows }
+  const headers = headerRowsOf(table)
+  const firstBodyRow = rows.findIndex((row) => !headers.has(row))
+  return {
+    // A column in which no cell starts only repeats its neighbour, as `colspan="100%"` does.
+    cells: cells.map((row) => row.filter((_, column) => started.has(column))),
+    headerRows: firstBodyRow === -1 ? rows.length : firstBodyRow,
+  }
 }
 
-const UI_BUTTON_LABEL =
-  /^(?:sort\b|hide entries$|show entries$|show notes$|hide notes$|copy link$|help$)/i
+const UI_BUTTON_LABEL = /^(?:hide entries|show entries|show notes|hide notes|copy link|help)$/i
+const SORT_BUTTON_LABEL = /^sort\b/i
+/** The site whose membership notices `PAYWALL_TEXT` describes. */
+const EXAMINE_HOST = /(?:^|\.)examine\.[a-z]+$/i
 const PAYWALL_TEXT =
   /(?:\bExamine\+|\bExamine Clinician Edition\b).*\b(?:members?|sign in|log in|try free)\b/i
 const LOCKED_BUTTON = /^view (?:grade|effect) details$/i
@@ -96,18 +113,105 @@ function buttonLabel(button: Element): string {
   return squash(button.getAttribute('aria-label') ?? '') || squash(button.textContent ?? '')
 }
 
-/** Header rows to leave alone: `<thead>`, else only the leading all-`th` rows. */
+const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text)
+/** A unit in brackets is no name. */
+const withoutBrackets = (text: string) => text.replace(/\([^)]*\)|\[[^\]]*\]/g, '')
+
+/**
+ * Put the name that each sort button of a cell holds in its place, or nothing when the cell names
+ * its column beside the button. A unit in brackets or a footnote there is no name. The cell is
+ * read once, because a layout cell can be large and hold many buttons.
+ */
+function removeSortButtons(cell: Element, buttons: Element[]): void {
+  const { text, seen } = textBeside(cell, new Set(buttons))
+  const beside = withoutBrackets(text).toLowerCase()
+  const besideHasWords = hasWords(beside)
+  const texts = buttons.map(visibleText)
+  // What each button adds to the cell: its own text, and later what was put in its place.
+  const said = buttons.map((button, i) =>
+    seen.has(button) ? withoutBrackets(texts[i] ?? '').toLowerCase() : '',
+  )
+  let sayWords = said.filter(hasWords).length
+
+  for (const [i, button] of buttons.entries()) {
+    const text = texts[i] ?? ''
+    const name = (hasWords(text) ? text : buttonLabel(button)).replace(/^sort by\s+/i, '')
+    if (hasWords(said[i] ?? '')) sayWords--
+    said[i] = ''
+    if (/^(?:sort)?\s*(?:asc|desc|ascending|descending)?$/i.test(name)) {
+      button.remove()
+      continue
+    }
+    // Words shown on the button are read beside a unit such as "kg"; a label for scripts is not.
+    const shown = /\p{L}/u.test(text) && !SORT_BUTTON_LABEL.test(text)
+    const lower = name.toLowerCase()
+    const named = shown
+      ? beside.includes(lower) || said.some((other) => other.includes(lower))
+      : besideHasWords || sayWords > 0
+    if (named) {
+      button.remove()
+      continue
+    }
+    button.replaceWith(` ${name} `)
+    if (!seen.has(button)) continue
+    said[i] = withoutBrackets(lower)
+    if (hasWords(said[i] ?? '')) sayWords++
+  }
+}
+
+/**
+ * The rows that name the columns: those of `<thead>`, and the leading all-`th` rows below it or
+ * without one. After a row of names, one cell across all of them is the title of a group and
+ * names no column.
+ */
 function headerRowsOf(table: Element): Set<Element> {
   const rows = rowsOf(table)
-  const thead = rows.filter((row) => row.parentElement?.tagName.toUpperCase() === 'THEAD')
-  if (thead.length > 0) return new Set(thead)
-  const headers = new Set<Element>()
+  const inHead = (row: Element) => row.parentElement?.tagName.toUpperCase() === 'THEAD'
+  const headers = new Set(rows.filter(inHead))
+  let named = 0
   for (const row of rows) {
     const cells = cellsOf(row)
-    if (cells.length === 0 || !cells.every((cell) => /^TH$/i.test(cell.tagName))) break
+    const width = cells.reduce((sum, cell) => sum + columnSpan(cell), 0)
+    if (!inHead(row)) {
+      if (cells.length === 0 || !cells.every((cell) => /^TH$/i.test(cell.tagName))) break
+      if (cells.length === 1 && named > 1 && width >= named) break
+    }
+    if (named === 0 && cells.length > 1) named = width
     headers.add(row)
   }
   return headers
+}
+
+/** Hidden tables and those of a menu are not read. */
+const UNREAD = '[aria-hidden="true"], nav, [role="navigation"]'
+const MAX_NOTED_NAMES = 200
+
+/**
+ * A note for each table with column names that is left out because it holds another table. Those
+ * inside it get none of their own. Only its first row is read, since tables can nest deeply.
+ */
+function notesOnHolders(doc: Document): string[] {
+  const notes: string[] = []
+  const settled = new Set<Element>()
+  for (const table of doc.querySelectorAll('table')) {
+    const outer = table.parentElement?.closest('table')
+    if (outer && settled.has(outer)) {
+      settled.add(table)
+      continue
+    }
+    if (table.querySelector('table') === null) continue
+    const row = table.querySelector('tr')
+    const cells = row ? cellsOf(row) : []
+    if (cells.length < 2 || !cells.every((cell) => /^TH$/i.test(cell.tagName))) continue
+    const names = cells.map(textOutsideTables).filter(Boolean).join(', ')
+    if (names === '') continue
+    settled.add(table)
+    if (table.closest(UNREAD)) continue
+    const columns =
+      names.length > MAX_NOTED_NAMES ? `${names.slice(0, MAX_NOTED_NAMES).trimEnd()}…` : names
+    notes.push(`A table with the columns "${columns}" holds another table; it is not in the CSVs.`)
+  }
+  return notes
 }
 
 /**
@@ -117,19 +221,27 @@ function headerRowsOf(table: Element): Set<Element> {
  * Idempotent on one document.
  */
 export function prepareDocumentTables(doc: Document): { notes: string[]; paywalled: Paywalled[] } {
-  const notes: string[] = []
   const paywalled: Paywalled[] = []
+  const sortButtons = new Map<Element, Element[]>()
   for (const button of doc.querySelectorAll(
     'h1 button, h2 button, h3 button, h4 button, h5 button, h6 button, th button, td button',
   )) {
     const label = buttonLabel(button)
     if (UI_BUTTON_LABEL.test(label)) button.remove()
+    else if (SORT_BUTTON_LABEL.test(label)) {
+      const cell = button.closest('th, td')
+      if (!cell) button.remove()
+      else if (sortButtons.has(cell)) sortButtons.get(cell)?.push(button)
+      else sortButtons.set(cell, [button])
+    }
   }
+  // Last, so that a Help button beside one is not taken for the column's name.
+  for (const [cell, buttons] of sortButtons) removeSortButtons(cell, buttons)
 
+  const notes = notesOnHolders(doc)
+  const onExamine = EXAMINE_HOST.test(URL.parse(doc.URL)?.hostname ?? '')
   const tables = [...doc.querySelectorAll('table')].filter(
-    (table) =>
-      table.querySelector('table') === null &&
-      !table.closest('[aria-hidden="true"], nav, [role="navigation"]'),
+    (table) => table.querySelector('table') === null && !table.closest(UNREAD),
   )
   const headings = headingPaths(doc, 'table')
 
@@ -158,7 +270,7 @@ export function prepareDocumentTables(doc: Document): { notes: string[]; paywall
       if (headerRows.has(row)) continue
 
       const rowText = visibleText(row)
-      if (PAYWALL_TEXT.test(rowText)) {
+      if (onExamine && PAYWALL_TEXT.test(rowText)) {
         sawPaywallBanner = true
         bannerText ||= rowText
         row.remove()
@@ -230,7 +342,7 @@ export function prepareDocumentTables(doc: Document): { notes: string[]; paywall
   }
 
   let paywallNotices = 0
-  for (const el of [...doc.querySelectorAll('p, div.alert')]) {
+  for (const el of onExamine ? [...doc.querySelectorAll('p, div.alert')] : []) {
     if (!el.isConnected || el.closest('table')) continue
     const text = visibleText(el)
     if (PAYWALL_TEXT.test(text)) {
@@ -252,9 +364,7 @@ export function prepareDocumentTables(doc: Document): { notes: string[]; paywall
 export function extractTables(doc: Document): TableRecord[] {
   prepareDocumentTables(doc)
   const tables = [...doc.querySelectorAll('table')].filter(
-    (table) =>
-      table.querySelector('table') === null &&
-      !table.closest('[aria-hidden="true"], nav, [role="navigation"]'),
+    (table) => table.querySelector('table') === null && !table.closest(UNREAD),
   )
   const headings = headingPaths(doc, 'table')
   const records: TableRecord[] = []
@@ -276,7 +386,7 @@ export function extractTables(doc: Document): TableRecord[] {
       headerRows = Math.max(0, headerRows - 1)
     }
     if (cells.length < 2) continue
-    const width = Math.max(...cells.map((row) => row.length))
+    const width = cells.reduce((widest, row) => Math.max(widest, row.length), 0)
     const pad = (row: string[]) => [...row, ...Array(width - row.length).fill('')]
     let header: string[]
     let body: string[][]

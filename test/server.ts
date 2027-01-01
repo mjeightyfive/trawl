@@ -427,3 +427,25 @@ export async function startFixture(variant: Variant = { type: 'site' }): Promise
     })
   return fixture
 }
+
+/** A server for one test: `handler` answers every request except robots.txt, which is a 404. */
+export async function serve(
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+): Promise<{ url: string; requests: string[]; close: () => Promise<void> }> {
+  const requests: string[] = []
+  const server = createServer((req, res) => {
+    requests.push(req.url ?? '')
+    if (req.url === '/robots.txt') return send(res, 404, 'text/plain', 'none')
+    handler(req, res)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    requests,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
+  }
+}

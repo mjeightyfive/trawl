@@ -98,7 +98,7 @@ export class RunReport {
     }
   }
 
-  result(outDir: string, end: RunEnd): CrawlResult {
+  result(outDir: string, end: RunEnd): Omit<CrawlResult, 'reportLost'> {
     return {
       outDir,
       pages: this.pages,

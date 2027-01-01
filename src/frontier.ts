@@ -1,5 +1,6 @@
 import type { LeafContext } from './output.ts'
-import type { LeafKind } from './types.ts'
+import type { LeafKind, Via } from './types.ts'
+import { addressKey } from './url.ts'
 
 /** The limit that stopped a run saving images and files. */
 export type LeafLimit = '--max-files' | '--max-bytes'
@@ -12,6 +13,8 @@ export interface PageTask {
   seed: string
   /** Set once the page has a row in pages.jsonl, written or failed. */
   recorded?: boolean
+  /** How the page was asked for, for its row when it fails. */
+  via?: Via
 }
 
 export interface LeafTask {
@@ -23,7 +26,7 @@ export interface LeafTask {
 
 export type Task = PageTask | LeafTask
 
-type PageArgs = Omit<PageTask, 'type' | 'recorded'>
+type PageArgs = Omit<PageTask, 'type' | 'recorded' | 'via'>
 
 /** Pages under one path that differ only in their query, e.g. an endless `?page=N`. */
 const QUERY_VARIANTS_PER_PATH = 25
@@ -42,6 +45,19 @@ export interface FrontierOptions {
   log: (line: string) => void
 }
 
+/** URLs compared by address, so two spellings of one address are one entry. */
+class AddressSet {
+  private keys = new Set<string>()
+
+  has(url: string): boolean {
+    return this.keys.has(addressKey(url))
+  }
+
+  add(url: string): void {
+    this.keys.add(addressKey(url))
+  }
+}
+
 /**
  * What a crawl has seen and will fetch next: the task queue, the --max-pages slots, the
  * query-variant cap, the run's budget for images and files, and the pages written so far.
@@ -49,10 +65,16 @@ export interface FrontierOptions {
 export class Frontier {
   private options: FrontierOptions
   private queue: Task[] = []
-  private seen = new Set<string>()
-  private written = new Set<string>()
-  // Text hashes of the pages written under each URL or naming it as their same-host canonical.
-  private textsAt = new Map<string, Set<string>>()
+  // Pages queued or running at each depth. The next depth waits until these are done.
+  private openPages: number[] = []
+  private seen = new AddressSet()
+  private written = new AddressSet()
+  // Addresses that redirects led to. Unlike `seen`, a link to one of them is still followed.
+  private reached = new AddressSet()
+  // Links found with rel="nofollow". Another page may still link to one without the mark.
+  private marked = new Map<string, string>()
+  // Content hashes of the pages written under each URL or naming it as their same-host canonical.
+  private contentsAt = new Map<string, Set<string>>()
   private variants = new Map<string, number>()
   private cappedPaths = new Set<string>()
   private pagesAccepted = 0
@@ -71,9 +93,24 @@ export class Frontier {
     this.options = options
   }
 
-  /** The next task to run, in the order tasks were queued. */
+  /**
+   * The next task to run, in the order tasks were queued. A page waits until every page nearer to
+   * the start pages is done, so the first way a page is found is always its shortest. Undefined
+   * when only such pages are left, and then a page is still running.
+   */
   next(): Task | undefined {
-    return this.queue.shift()
+    const depth = this.openPages.findIndex((count) => count > 0)
+    const index = this.queue.findIndex((task) => task.type === 'leaf' || task.depth <= depth)
+    return index === -1 ? undefined : this.queue.splice(index, 1)[0]
+  }
+
+  /**
+   * A page task that `next` gave has ended, and the links it found are queued. Call it once for
+   * each: a page that never ends holds back every deeper one.
+   */
+  pageDone(task: PageTask): void {
+    this.openPages[task.depth] = (this.openPages[task.depth] ?? 0) - 1
+    if (!task.recorded) this.releaseSlot()
   }
 
   /** Tasks queued and not yet taken. */
@@ -81,9 +118,9 @@ export class Frontier {
     return this.queue.length
   }
 
-  /** Whether a page is still waiting for a --max-pages slot. */
+  /** Whether a page was left out for want of a --max-pages slot. */
   get capped(): boolean {
-    return this.deferred.length > 0
+    return this.deferred.some((page) => !this.written.has(page.url))
   }
 
   /** Whether --max-bytes has refused a save, after which no leaf is fetched. */
@@ -97,7 +134,8 @@ export class Frontier {
     if (parsed.search) {
       const path = `${parsed.origin}${parsed.pathname}`
       const count = this.variants.get(path) ?? 0
-      if (count >= QUERY_VARIANTS_PER_PATH) {
+      // The cap is for links a site makes without end, so it never refuses a start page.
+      if (count >= QUERY_VARIANTS_PER_PATH && depth > 0) {
         this.seen.add(url)
         this.options.skip(url, `query variant cap (${QUERY_VARIANTS_PER_PATH}) for ${path}`)
         if (!this.cappedPaths.has(path)) {
@@ -128,6 +166,7 @@ export class Frontier {
       return
     }
     this.pagesAccepted++
+    this.openPages[page.depth] = (this.openPages[page.depth] ?? 0) + 1
     this.queue.push({ type: 'page', ...page })
   }
 
@@ -155,6 +194,25 @@ export class Frontier {
     }
     this.leafSlots++
     this.queue.push({ type: 'leaf', url, kind, context })
+  }
+
+  /** A link this run would take, but for the site's rel="nofollow" on it. */
+  noteNofollow(url: string): void {
+    const key = addressKey(url)
+    if (!this.marked.has(key)) this.marked.set(key, url)
+  }
+
+  /** A redirect led the run to this address. */
+  noteReached(url: string): void {
+    this.reached.add(url)
+  }
+
+  /** Records the marked links that the run came to in no other way. Called once, at the end. */
+  recordNofollow(): void {
+    for (const url of this.marked.values()) {
+      if (this.seen.has(url) || this.reached.has(url)) continue
+      this.options.skip(url, 'the site marked the link nofollow')
+    }
   }
 
   /** A queued leaf's fetch has ended, saved or not, so its slot is free. */
@@ -195,20 +253,23 @@ export class Frontier {
     return this.written.has(url)
   }
 
-  /** Whether a page landing at `finalUrl` repeats one written there, or its text under a key. */
-  isDuplicate(finalUrl: string, keys: string[], textHash: string): boolean {
-    return this.written.has(finalUrl) || keys.some((key) => this.textsAt.get(key)?.has(textHash))
+  /** Whether a page landing at `finalUrl` repeats one written there, or its content under a key. */
+  isDuplicate(finalUrl: string, keys: string[], contentHash: string): boolean {
+    return (
+      this.written.has(finalUrl) ||
+      keys.some((key) => this.contentsAt.get(addressKey(key))?.has(contentHash))
+    )
   }
 
-  /** Records a page as written where it was asked for and where it landed, and its text. */
-  markWritten(url: string, finalUrl: string, keys: string[], textHash: string): void {
+  /** Records a page as written where it was asked for and where it landed, and its content. */
+  markWritten(url: string, finalUrl: string, keys: string[], contentHash: string): void {
     this.written.add(url)
     this.written.add(finalUrl)
     this.seen.add(finalUrl)
-    for (const key of keys) {
-      const hashes = this.textsAt.get(key) ?? new Set<string>()
-      hashes.add(textHash)
-      this.textsAt.set(key, hashes)
+    for (const key of keys.map(addressKey)) {
+      const hashes = this.contentsAt.get(key) ?? new Set<string>()
+      hashes.add(contentHash)
+      this.contentsAt.set(key, hashes)
     }
   }
 }

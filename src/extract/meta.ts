@@ -13,12 +13,38 @@ export function baseUrlOf(doc: Document, url: string): string {
   }
 }
 
-function jsonLd(doc: Document): unknown[] {
+/** Reads JSON, also with raw line breaks or tabs in its strings, which real pages have. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    // Everything below a space: the characters that JSON does not allow in a string.
+    return JSON.parse(text.replace(/[^\u0020-\uffff]/g, ' '))
+  }
+}
+
+/** The page's JSON-LD blocks, and in `notes` how many could not be read. */
+function jsonLd(doc: Document, notes: string[]): unknown[] {
   const found: unknown[] = []
+  let unreadable = 0
   for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
+    // Real pages wrap the block in CDATA, which JSON does not allow.
+    const text = (script.textContent ?? '')
+      .trim()
+      .replace(/^(?:\/\/|\/\*)? ?<!\[CDATA\[(?: ?\*\/)?/, '')
+      .replace(/(?:\/\/|\/\*)? ?\]\]>(?: ?\*\/)?$/, '')
+    if (text === '') continue
     try {
-      found.push(JSON.parse(script.textContent ?? ''))
-    } catch {}
+      found.push(parseJson(text))
+    } catch {
+      unreadable++
+    }
+  }
+  if (unreadable > 0) {
+    const noun = unreadable === 1 ? 'block' : 'blocks'
+    notes.push(
+      `${unreadable} JSON-LD ${noun} could not be read, so facts such as the author may be missing.`,
+    )
   }
   return found
 }
@@ -57,21 +83,49 @@ function fromJsonLd(items: unknown[], key: string): string {
   return ''
 }
 
-export function extractMeta(doc: Document, url: string): PageMeta {
+const isAddress = (text: string) => /^https?:\/\//i.test(text)
+
+/** Every author once: a name that is all or part of another entry adds nothing. */
+function namesOnce(entries: string[]): string[] {
+  const names = new Map<string, string>()
+  for (const entry of entries) {
+    const words = entry
+      .toLowerCase()
+      .split(/[^\p{L}\p{M}\p{N}'’-]+/u)
+      .filter(Boolean)
+    if (words[0] === 'by') words.shift()
+    // The spaces around it keep `Ann Lee` apart from `Joann Leeds`.
+    const key = ` ${words.join(' ')} `
+    if (!names.has(key)) names.set(key, entry)
+  }
+  const keys = [...names.keys()]
+  return keys
+    .filter((key) => !keys.some((other) => other !== key && other.includes(key)))
+    .map((key) => names.get(key) ?? '')
+}
+
+export function extractMeta(doc: Document, url: string, notes: string[] = []): PageMeta {
   const meta: Record<string, string> = {}
+  const authors: string[] = []
   for (const tag of doc.querySelectorAll('meta[content]')) {
     const key = (tag.getAttribute('name') ?? tag.getAttribute('property') ?? '').toLowerCase()
     const content = squash(tag.getAttribute('content') ?? '')
     if (key && content && !(key in meta)) meta[key] = content
+    if (key === 'author' && content && !isAddress(content)) authors.push(content)
   }
-  const jsonld = jsonLd(doc)
+  const jsonld = jsonLd(doc, notes)
+  // `article:author` often holds a profile's address, and a name says more.
+  const named = meta['article:author'] ?? ''
   const canonicalHref = doc.querySelector('link[rel="canonical"][href]')?.getAttribute('href')
   const title = doc.querySelector('title')
   return {
     title: squash(title?.textContent ?? '') || meta['og:title'] || '',
     description: meta.description ?? meta['og:description'] ?? '',
     lang: (doc.documentElement.getAttribute('lang') ?? '').trim(),
-    author: meta.author ?? meta['article:author'] ?? fromJsonLd(jsonld, 'author'),
+    author:
+      namesOnce(authors).join(', ') ||
+      (isAddress(named) ? '' : named) ||
+      fromJsonLd(jsonld, 'author'),
     published: meta['article:published_time'] ?? meta.date ?? fromJsonLd(jsonld, 'datePublished'),
     modified: meta['article:modified_time'] ?? fromJsonLd(jsonld, 'dateModified'),
     canonical: (canonicalHref && normalizeUrl(canonicalHref, url)) || '',
@@ -80,16 +134,28 @@ export function extractMeta(doc: Document, url: string): PageMeta {
   }
 }
 
+/**
+ * Every link of the page once. A link that the site marked rel="nofollow" has `nofollow` set, unless
+ * the page also links there without the mark. Then it is that other link, in its place on the page.
+ */
 export function extractLinks(doc: Document, baseUrl: string): LinkRef[] {
   const links = new Map<string, LinkRef>()
   for (const anchor of doc.querySelectorAll('a[href], area[href]')) {
-    if (/\bnofollow\b/i.test(anchor.getAttribute('rel') ?? '')) continue
     const url = normalizeUrl(anchor.getAttribute('href') ?? '', baseUrl)
     if (!url) continue
     const text = visibleText(anchor)
+    const marked = /\bnofollow\b/i.test(anchor.getAttribute('rel') ?? '')
     const existing = links.get(url)
-    if (!existing) links.set(url, { url, text })
-    else if (!existing.text && text) existing.text = text
+    if (existing && (marked || !existing.nofollow)) {
+      existing.text ||= text
+      continue
+    }
+    links.delete(url)
+    links.set(url, {
+      url,
+      text: text || existing?.text || '',
+      ...(marked ? { nofollow: true } : {}),
+    })
   }
   return [...links.values()]
 }

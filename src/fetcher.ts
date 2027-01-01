@@ -1,15 +1,24 @@
 import { type AddressGuard, refusedReason } from './address.ts'
-import type { DiskCache } from './cache.ts'
+import { type DiskCache, RESPONSES } from './cache.ts'
 import { detectChallenge } from './detect.ts'
 import { type FetchedResponse, httpGet, parseRetryAfter, REDIRECT_STATUSES } from './fetch-http.ts'
 import { type HostQueue, type Hosts, sleep } from './hosts.ts'
-import type { FetchedBytes, Renderer, RenderResult } from './renderer.ts'
+import {
+  BrokenFileError,
+  type ByteLimit,
+  type BytesOptions,
+  type FetchedBytes,
+  type Renderer,
+  type RenderOptions,
+  type RenderResult,
+} from './renderer.ts'
 import { type RobotsRules, robotsFrom } from './robots.ts'
-import { normalizeUrl } from './url.ts'
+import { type Step, stepTo } from './url.ts'
 
 /** An outcome with nothing to use: skipped (refused or interrupted), challenged, or failed. */
 export type NotOk =
-  | { type: 'skipped'; reason: string }
+  /** `lost`: nothing refused this address, but it gives no page now. */
+  | { type: 'skipped'; reason: string; lost?: boolean }
   | { type: 'challenged'; reason: string; status: number }
   | { type: 'failed'; error: string; status: number | null }
 
@@ -43,13 +52,22 @@ export interface FetcherOptions {
    * signed in with the profile, so every request through Chrome has to name what it opens.
    */
   renderer: (url: string) => Promise<Renderer>
+  /** The same browser if it is up at this moment, else null. It never starts one. */
+  runningRenderer: (url: string) => Renderer | null
+  /**
+   * Whether that Chrome is signed in. What it downloads is one person's answer, so it is neither
+   * read from the shared cache nor stored there. Left out, the run has no profile.
+   */
+  signedIn?: (url: string) => boolean
   /** Keeps requests to the run's address classes; null or left out, any address is fetched. */
   addresses?: AddressGuard | null
   signal?: AbortSignal
+  log?: (line: string) => void
 }
 
-function blockedOutcome(host: HostQueue): { type: 'skipped'; reason: string } {
-  return { type: 'skipped', reason: `host stopped: ${host.blocked?.reason ?? 'earlier'}` }
+function blockedOutcome(host: HostQueue): NotOk {
+  const reason = `host stopped: ${host.blocked?.reason ?? 'earlier'}`
+  return { type: 'skipped', reason, lost: true }
 }
 
 const RETRYABLE = new Set([408, 425, 429, 500, 502, 503, 504])
@@ -80,16 +98,35 @@ type Verdict =
 /** What a request returns once the run has been asked to stop. */
 const INTERRUPTED = { type: 'skipped', reason: 'interrupted' } as const
 
+/** Turns in a row that may find no Chrome, while no request at all gets one, before giving up. */
+const MAX_LOST_TURNS = 3
+
 /** Redirects followed for one request before it fails. */
 const MAX_REDIRECTS = 10
 
 interface RequestOptions {
-  maxBytes: number
+  maxBytes: ByteLimit
   accept?: string
   checkRobots: boolean
   revalidate?: boolean
   shouldAbort?: (contentType: string) => boolean
   /** Why a redirect to this URL must not be followed, or null to follow it. */
+  redirect?: (url: string) => string | null
+}
+
+interface DownloadOptions extends BytesOptions {
+  /** Why a redirect to this URL must not be followed, or null to follow it. */
+  redirect?: (url: string) => string | null
+  /** The file is robots.txt itself: no robots.txt is asked first, and no cache is used. */
+  robots?: boolean
+}
+
+/** Tells that an address holds a file, and leaves the file unread. */
+const UNREAD: BytesOptions = { maxBytes: 0, shouldAbort: () => true }
+
+interface PageOptions extends RenderOptions {
+  maxBytes: number
+  /** Why a step to this URL must not be taken, or null to take it. */
   redirect?: (url: string) => string | null
 }
 
@@ -122,6 +159,12 @@ export function isPermanentError(error: unknown, attempt: number): boolean {
   return PERMANENT_CODES.has(code) || code.startsWith('CERT_') || code.startsWith('ERR_TLS_')
 }
 
+/** Whether a step gave no page to read. A refusal is an answer of its own, and so is a stop. */
+function gaveNoPage(outcome: RenderOutcome): boolean {
+  if (outcome.type === 'ok') return outcome.result.status >= 400 || outcome.result.file != null
+  return outcome.type !== 'skipped' || outcome.lost === true
+}
+
 /** A rendered page cut to `maxBytes` of UTF-8, as the HTTP tier cuts a body, with a note. */
 function capped(result: RenderResult, maxBytes: number): RenderResult {
   if (Buffer.byteLength(result.html, 'utf8') <= maxBytes) return result
@@ -140,6 +183,9 @@ export class Fetcher {
   private options: FetcherOptions
   private robots = new Map<string, Promise<RobotsRules>>()
   private loaded = new Map<string, RobotsRules>()
+  /** How many requests were handed to Chrome, to tell a crash from a Chrome that never works. */
+  private chromeUses = 0
+  private cacheFailed = false
 
   constructor(options: FetcherOptions) {
     this.options = options
@@ -155,32 +201,57 @@ export class Fetcher {
     return rules
   }
 
+  /**
+   * Runs `task` in a turn of the host, with a Chrome that is already up. Chrome never starts
+   * inside a turn: later turns would begin meanwhile, and all of them would send at once. A turn
+   * that finds Chrome gone is given up, and the task takes another when a new Chrome is up.
+   */
+  private async inChrome<T>(
+    host: HostQueue,
+    url: string,
+    task: (chrome: Renderer) => Promise<T>,
+  ): Promise<T | 'interrupted'> {
+    let lost = 0
+    let uses = this.chromeUses
+    while (true) {
+      if (this.options.signal?.aborted) return 'interrupted'
+      await this.options.renderer(url)
+      const turn = await host.run(async () => {
+        if (this.options.signal?.aborted) return 'interrupted' as const
+        const chrome = this.options.runningRenderer(url)
+        if (!chrome) return null
+        this.chromeUses++
+        return { value: await task(chrome) }
+      })
+      if (turn === 'interrupted') return turn
+      if (turn) return turn.value
+      if (uses !== this.chromeUses) lost = 0
+      uses = this.chromeUses
+      if (++lost === MAX_LOST_TURNS) throw new Error('Chrome keeps closing before it is used')
+    }
+  }
+
   private async loadRobots(origin: string, viaBrowser: boolean): Promise<RobotsRules> {
     const host = this.options.hosts.get(new URL(origin).host)
     const robotsUrl = `${origin}/robots.txt`
+    const maxBytes = 512 * 1024
+    // A Chrome that cannot start fails the page. It must not look like a refusal by the site.
+    if (viaBrowser) await this.options.renderer(robotsUrl)
+    const outcome = viaBrowser
+      ? await this.downloadSteps(robotsUrl, { maxBytes, robots: true })
+      : await this.request(robotsUrl, {
+          maxBytes,
+          accept: 'text/plain,*/*;q=0.5',
+          checkRobots: false,
+          revalidate: true,
+        })
     let rules: RobotsRules
-    if (viaBrowser) {
-      const renderer = await this.options.renderer(robotsUrl)
-      const { status, text } = await host.run<{ status: number | null; text: string }>(() =>
-        this.options.signal?.aborted
-          ? Promise.resolve({ status: null, text: '' })
-          : renderer.fetchText(robotsUrl),
-      )
-      rules = robotsFrom(origin, status, text)
+    if (outcome.type === 'ok') {
+      rules = robotsFrom(origin, outcome.response.status, outcome.response.body.toString('utf8'))
     } else {
-      const outcome = await this.request(robotsUrl, {
-        maxBytes: 512 * 1024,
-        accept: 'text/plain,*/*;q=0.5',
-        checkRobots: false,
-        revalidate: true,
-      })
-      if (outcome.type === 'challenged') {
-        rules = robotsFrom(origin, null, '')
-      } else if (outcome.type === 'ok') {
-        rules = robotsFrom(origin, outcome.response.status, outcome.response.body.toString('utf8'))
-      } else {
-        rules = robotsFrom(origin, outcome.type === 'failed' ? outcome.status : null, '')
-      }
+      const status = outcome.type === 'failed' ? outcome.status : null
+      rules = robotsFrom(origin, status, '')
+      rules.unreachable = outcome.type === 'failed' && status === null
     }
     const delayMs = (rules.crawlDelaySeconds ?? 0) * 1000
     if (delayMs > this.options.maxRetryAfterMs) {
@@ -216,7 +287,7 @@ export class Fetcher {
   async get(
     url: string,
     options: {
-      maxBytes: number
+      maxBytes: ByteLimit
       shouldAbort?: (contentType: string) => boolean
       redirect?: (url: string) => string | null
     },
@@ -231,27 +302,31 @@ export class Fetcher {
    */
   async download(
     url: string,
-    options: {
-      maxBytes: number
-      shouldAbort?: (contentType: string) => boolean
-      redirect?: (url: string) => string | null
-    },
+    options: BytesOptions & { redirect?: (url: string) => string | null },
   ): Promise<FetchOutcome> {
-    let current = url
+    return this.downloadSteps(url, options)
+  }
+
+  private async downloadSteps(url: string, options: DownloadOptions): Promise<FetchOutcome> {
+    let step: Step = { url, asked: url }
+    let shared = true
     for (let redirects = 0; ; redirects++) {
-      const outcome = await this.fetchDownloadOne(current, options, redirects === 0)
+      if (options.robots || this.options.signedIn?.(step.url)) shared = false
+      const outcome = await this.fetchDownloadOne(step, options, redirects === 0)
       if (outcome.type !== 'ok') return outcome
       const response = outcome.response
       const location = REDIRECT_STATUSES.has(response.status)
         ? response.headers.location
         : undefined
       if (!location) {
-        return { type: 'ok', response: await this.landed(url, current, response) }
+        // Redirects that lead back to the link would be stored as an answer without any.
+        if (redirects > 0 && step.url === url) shared = false
+        return { type: 'ok', response: await this.landed(url, step.url, response, shared) }
       }
       if (redirects === MAX_REDIRECTS) {
         return { type: 'failed', error: `more than ${MAX_REDIRECTS} redirects`, status: null }
       }
-      const next = normalizeUrl(location, current)
+      const next = stepTo(location, step.asked)
       if (!next) {
         return {
           type: 'failed',
@@ -259,20 +334,16 @@ export class Fetcher {
           status: null,
         }
       }
-      const refusal = options.redirect?.(next) ?? null
+      const refusal = options.redirect?.(next.url) ?? null
       if (refusal) return { type: 'skipped', reason: refusal }
-      current = next
+      step = next
     }
   }
 
   /** One download through Chrome, with no redirect followed. Only the first hop uses the cache. */
   private async fetchDownloadOne(
-    url: string,
-    options: {
-      maxBytes: number
-      shouldAbort?: (contentType: string) => boolean
-      redirect?: (url: string) => string | null
-    },
+    { url, asked }: Step,
+    options: DownloadOptions,
     first: boolean,
   ): Promise<FetchOutcome> {
     if (this.options.signal?.aborted) return INTERRUPTED
@@ -285,15 +356,18 @@ export class Fetcher {
     // download, not a thrown task, as in `render`.
     let refused: FetchOutcome | null
     try {
-      refused = await this.refusal(url, true, true)
+      refused = await this.refusal(asked, !options.robots, true)
     } catch (error) {
       return { type: 'failed', error: message(error), status: null }
     }
     if (refused) return refused
 
-    const cache = first ? this.options.cache : null
-    const hit = !this.options.refresh && cache ? await cache.get('http', url) : null
-    if (hit) {
+    const cached = first && !options.robots && !this.options.signedIn?.(url)
+    const cache = cached ? this.options.cache : null
+    const hit = !this.options.refresh && cache ? await cache.get(RESPONSES, url) : null
+    // An entry does not name the steps of its redirect. One of them may be a site of the profile,
+    // which was asked without the sign-in, so a run with a profile uses no redirected entry.
+    if (hit && (hit.finalUrl === url || !this.options.signedIn)) {
       if (hit.finalUrl !== url) {
         const reason = options.redirect?.(hit.finalUrl) ?? null
         if (reason) return { type: 'skipped', reason }
@@ -318,9 +392,9 @@ export class Fetcher {
       }
     }
 
-    let renderer: Awaited<ReturnType<FetcherOptions['renderer']>>
+    // A Chrome that cannot start is not worth the retries below.
     try {
-      renderer = await this.options.renderer(url)
+      await this.options.renderer(url)
     } catch (error) {
       return { type: 'failed', error: message(error), status: null }
     }
@@ -332,10 +406,9 @@ export class Fetcher {
       let bytes: FetchedBytes
       let verdict: Verdict
       try {
-        const result = await host.run(async () => {
-          if (this.options.signal?.aborted) return 'interrupted' as const
+        const result = await this.inChrome(host, url, async (chrome) => {
           if (host.blocked) return null
-          const bytes = await renderer.fetchBytes(url)
+          const bytes = await chrome.fetchBytes(asked, options)
           const text = challengeText(bytes.status, bytes.headers['content-type'] ?? '', bytes.body)
           const verdict = this.judge(host, url, attempt, bytes.status, bytes.headers, text)
           return { bytes, verdict }
@@ -358,7 +431,7 @@ export class Fetcher {
       if (verdict.type === 'use') {
         const contentType = bytes.headers['content-type'] ?? ''
         const aborted = options.shouldAbort?.(contentType) === true
-        const truncated = !aborted && bytes.body.byteLength > options.maxBytes
+        const truncated = !aborted && bytes.truncated === true
         return {
           type: 'ok',
           response: {
@@ -367,11 +440,7 @@ export class Fetcher {
             status: bytes.status,
             headers: bytes.headers,
             contentType,
-            body: aborted
-              ? Buffer.alloc(0)
-              : truncated
-                ? bytes.body.subarray(0, options.maxBytes)
-                : bytes.body,
+            body: aborted ? Buffer.alloc(0) : bytes.body,
             cached: false,
             truncated,
             aborted,
@@ -390,22 +459,24 @@ export class Fetcher {
    * gets: its own host's robots.txt, queue and challenge state, and the caller's `redirect`.
    */
   private async request(url: string, options: RequestOptions): Promise<FetchOutcome> {
-    let current = url
+    let step: Step = { url, asked: url }
     for (let redirects = 0; ; redirects++) {
-      const outcome = await this.fetchOne(current, options, redirects === 0)
+      const outcome = await this.fetchOne(step, options, redirects === 0)
       if (outcome.type !== 'ok') return outcome
       const response = outcome.response
       const location = REDIRECT_STATUSES.has(response.status)
         ? response.headers.location
         : undefined
       if (!location) {
-        return { type: 'ok', response: await this.landed(url, current, response) }
+        // Not stored when redirects lead back to the link, for the reason `download` gives.
+        const shared = redirects === 0 || step.url !== url
+        return { type: 'ok', response: await this.landed(url, step.url, response, shared) }
       }
       // Status null: loadRobots reads a failed robots.txt with a 3xx status as an empty file.
       if (redirects === MAX_REDIRECTS) {
         return { type: 'failed', error: `more than ${MAX_REDIRECTS} redirects`, status: null }
       }
-      const next = normalizeUrl(location, current)
+      const next = stepTo(location, step.asked)
       if (!next) {
         return {
           type: 'failed',
@@ -413,9 +484,9 @@ export class Fetcher {
           status: null,
         }
       }
-      const refusal = options.redirect?.(next) ?? null
+      const refusal = options.redirect?.(next.url) ?? null
       if (refusal) return { type: 'skipped', reason: refusal }
-      current = next
+      step = next
     }
   }
 
@@ -441,36 +512,44 @@ export class Fetcher {
     url: string,
     finalUrl: string,
     response: FetchedResponse,
+    shared = true,
   ): Promise<FetchedResponse> {
     if (response.cached) return response
     const landed = { ...response, url, finalUrl }
-    if (this.options.cache && landed.status === 200 && !landed.truncated && !landed.aborted) {
-      await this.options.cache.put('http', {
-        url,
-        finalUrl,
-        status: landed.status,
-        headers: landed.headers,
-        storedAt: new Date().toISOString(),
-        body: landed.body,
-      })
+    const whole = landed.status === 200 && !landed.truncated && !landed.aborted
+    if (this.options.cache && shared && whole) {
+      try {
+        await this.options.cache.put(RESPONSES, {
+          url,
+          finalUrl,
+          status: landed.status,
+          headers: landed.headers,
+          storedAt: new Date().toISOString(),
+          body: landed.body,
+        })
+      } catch (error) {
+        // The cache only saves a later request; what was fetched is kept. One note is enough.
+        if (!this.cacheFailed) this.options.log?.(`note cache: could not store: ${message(error)}`)
+        this.cacheFailed = true
+      }
     }
     return landed
   }
 
   /** One URL, with no redirect followed. Only the first hop of a request uses the cache. */
   private async fetchOne(
-    url: string,
+    { url, asked }: Step,
     options: RequestOptions,
     first: boolean,
   ): Promise<FetchOutcome> {
     const refresh = this.options.refresh || options.revalidate === true
-    const refused = await this.refusal(url, options.checkRobots)
+    const refused = await this.refusal(asked, options.checkRobots)
     if (refused) return refused
     const host = this.options.hosts.get(new URL(url).host)
     const cache = first ? this.options.cache : null
     // The cache is read once per hop, here, and httpGet is handed the entry or the miss. Under
     // --refresh nothing is read here: httpGet reads the entry for its conditional request.
-    const hit = !refresh && cache ? await cache.get('http', url) : undefined
+    const hit = !refresh && cache ? await cache.get(RESPONSES, url) : undefined
 
     const http = {
       userAgent: this.options.userAgent,
@@ -507,7 +586,7 @@ export class Fetcher {
         const result = await host.run(async () => {
           if (this.options.signal?.aborted) return 'interrupted' as const
           if (host.blocked) return null
-          const response = await httpGet(url, http)
+          const response = await httpGet(asked, http)
           const text = challengeText(response.status, response.contentType, response.body)
           const verdict = this.judge(host, url, attempt, response.status, response.headers, text)
           return { response, verdict }
@@ -538,11 +617,54 @@ export class Fetcher {
     return { type: 'failed', error: lastError, status: lastStatus }
   }
 
-  /** Render through Chrome, under the same robots, politeness and retry rules as HTTP. */
-  async render(
-    url: string,
-    options: { screenshots: boolean; maxBytes: number },
-  ): Promise<RenderOutcome> {
+  /**
+   * Render through Chrome, under the same robots, politeness and retry rules as HTTP. A redirect,
+   * or a script that moves the page on, is followed here one step at a time, as `request` does.
+   * When a page's own step leads to no page, such as an error or a file, the page itself is read:
+   * over HTTP, where no script runs, it would be read too.
+   */
+  async render(url: string, options: PageOptions): Promise<RenderOutcome> {
+    let step: Step = { url, asked: url }
+    /** The pages that moved on by themselves and can still be read instead, the last one last. */
+    const movers: Step[] = []
+    /** All that ever did: each is read, and not followed again, when it is loaded again. */
+    const moved = new Set<string>()
+    /** The first step that failed. It says more than a page that then cannot be loaded again. */
+    let failure: RenderOutcome | null = null
+    for (let redirects = 0; ; redirects++) {
+      const file = movers.length > 0 ? UNREAD : options.file
+      const stay = moved.has(step.url)
+      let outcome = await this.renderOne(step, { ...options, file, stay })
+      if (outcome.type === 'ok' && outcome.result.redirect !== undefined) {
+        const { redirect, byPage } = outcome.result
+        if (byPage) {
+          movers.push(step)
+          moved.add(step.url)
+        }
+        const next = redirects < MAX_REDIRECTS ? stepTo(redirect, step.asked) : null
+        if (next) {
+          const refusal = options.redirect?.(next.url) ?? null
+          if (refusal) return { type: 'skipped', reason: refusal }
+          step = next
+          continue
+        }
+        const error =
+          redirects < MAX_REDIRECTS
+            ? `redirected to a URL trawl cannot fetch: ${redirect}`
+            : `more than ${MAX_REDIRECTS} redirects`
+        outcome = { type: 'failed', error, status: null }
+      }
+      if (!gaveNoPage(outcome)) return outcome
+      const mover = movers.pop()
+      if (!mover) return failure ?? outcome
+      // A file is no failure: when the page itself then fails, that is what went wrong.
+      if (outcome.type !== 'ok' || !outcome.result.file) failure ??= outcome
+      step = mover
+    }
+  }
+
+  /** One page load, with no redirect followed. */
+  private async renderOne({ url, asked }: Step, options: PageOptions): Promise<RenderOutcome> {
     if (this.options.signal?.aborted) return INTERRUPTED
     const host = this.options.hosts.get(new URL(url).host)
     if (host.blocked) return blockedOutcome(host)
@@ -550,11 +672,13 @@ export class Fetcher {
     const refused = await this.options.addresses?.refusal(url)
     if (refused) return { type: 'skipped', reason: refused }
     try {
-      if (!(await this.allowed(url, true))) {
+      const rules = this.options.ignoreRobots ? null : await this.robotsFor(asked, true)
+      if (rules && !rules.isAllowed(asked)) {
         if (this.options.signal?.aborted) return INTERRUPTED
-        return { type: 'skipped', reason: 'disallowed by robots.txt' }
+        // A bot check at robots.txt has stopped the host, which is no refusal by its rules either.
+        const lost = rules.unreachable === true || host.blocked !== null
+        return { type: 'skipped', reason: 'disallowed by robots.txt', lost }
       }
-      const renderer = await this.options.renderer(url)
       let lastError = 'no attempt made'
       let lastStatus: number | null = null
       for (let attempt = 1; attempt <= this.options.attempts; attempt++) {
@@ -562,14 +686,27 @@ export class Fetcher {
         // The host may have been stopped while robots.txt loaded (a long Crawl-delay, say)
         // or while this render waited for its turn.
         if (host.blocked) return blockedOutcome(host)
-        const outcome = await host.run(async () => {
-          if (this.options.signal?.aborted) return 'interrupted' as const
+        const work = this.inChrome(host, url, async (chrome) => {
           if (host.blocked) return null
-          const result = await renderer.render(url, { screenshots: options.screenshots })
+          const { screenshots, file, stay } = options
+          const result = await chrome.render(asked, { screenshots, file, stay })
           const headers = result.headers ?? {}
           const verdict = this.judge(host, url, attempt, result.status, headers, result.html)
           return { result, verdict }
         })
+        const outcome = await work.catch((error: unknown) => {
+          if (error instanceof BrokenFileError) return error
+          throw error
+        })
+        if (outcome instanceof BrokenFileError) {
+          if (this.options.signal?.aborted) return INTERRUPTED
+          // Tried again and then left out, as a link that names its file is.
+          if (attempt === this.options.attempts) {
+            return { type: 'skipped', reason: outcome.message, lost: true }
+          }
+          await sleep(this.backoff(attempt), this.options.signal)
+          continue
+        }
         if (outcome === 'interrupted') return INTERRUPTED
         if (outcome === null) return blockedOutcome(host)
         const { result, verdict } = outcome

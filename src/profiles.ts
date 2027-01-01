@@ -1,9 +1,14 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 
 /** Inside a profile: the origins `trawl login` opened with it. */
 const SITES_FILE = 'trawl.json'
+
+/** Chrome's number for "No preloading". */
+const PRELOAD_NEVER = 2
 
 export function profilesDir(): string {
   if (process.env.TRAWL_PROFILES_DIR) return process.env.TRAWL_PROFILES_DIR
@@ -41,6 +46,49 @@ export async function recordSite(name: string, url: string): Promise<void> {
   await mkdir(dir, { recursive: true })
   const body = `${JSON.stringify({ sites: [...sites, origin] }, null, 2)}\n`
   await writeFile(join(dir, SITES_FILE), body)
+}
+
+/**
+ * Turns off Chrome's own setting "Preload pages" in this user data directory. Chrome sends what a
+ * page asks it to load ahead of time (speculation rules) without telling the tab, so no such
+ * address could be checked, and a crawl has no use for it. No command-line switch does this.
+ * Chrome opens the user that was used last, so it is off for each one the directory holds.
+ */
+export async function stopPreloading(userDataDir: string): Promise<void> {
+  const names = await readdir(userDataDir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  const users = names.filter((name) => existsSync(join(userDataDir, name, 'Preferences')))
+  for (const user of new Set(['Default', ...users]))
+    await stopUserPreloading(join(userDataDir, user))
+}
+
+async function stopUserPreloading(dir: string): Promise<void> {
+  const path = join(dir, 'Preferences')
+  const text = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return '{}'
+    throw error
+  })
+  let saved: { net?: Record<string, unknown> }
+  try {
+    saved = JSON.parse(text)
+    if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) {
+      throw new Error('not an object')
+    }
+  } catch {
+    // As Chrome does with a damaged file: put it aside under this name, and start a new one.
+    await rename(path, `${path}.bad`)
+    saved = {}
+  }
+  if (saved.net?.network_prediction_options === PRELOAD_NEVER) return
+  await mkdir(dir, { recursive: true })
+  const net = { ...saved.net, network_prediction_options: PRELOAD_NEVER }
+  // Written beside it first: a run that ends here must not leave half of a profile's settings.
+  // Its name is this run's own, since another run may start on the profile at the same moment.
+  const draft = `${path}.${randomUUID()}.trawl`
+  await writeFile(draft, JSON.stringify({ ...saved, net }), { mode: 0o600 })
+  await rename(draft, path)
 }
 
 /** Why the profile may not render these start pages, or null when each is on one of its sites. */

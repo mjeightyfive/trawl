@@ -3,16 +3,16 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DiskCache } from '../src/cache.ts'
+import { DiskCache, RESPONSES } from '../src/cache.ts'
 import { crawl, PROFILE_SKIP } from '../src/crawl.ts'
 import { Fetcher } from '../src/fetcher.ts'
 import { Hosts } from '../src/hosts.ts'
 import { recordSite } from '../src/profiles.ts'
-import type { Renderer, RenderResult } from '../src/renderer.ts'
+import type { FetchedBytes, Renderer, RenderResult } from '../src/renderer.ts'
 import type { PageRecord } from '../src/types.ts'
 import { parseKinds } from '../src/url.ts'
 import { available, hasBinary, jsonl, options, tempDir } from './helpers.ts'
-import { type FixtureServer, startFixture } from './server.ts'
+import { type FixtureServer, serve, startFixture } from './server.ts'
 
 const pdftotext = available('pdftotext', hasBinary('pdftotext'))
 
@@ -65,6 +65,14 @@ describe('kinds', () => {
     const { opts } = await run('media')
     const files = await jsonl<{ file: string; text?: string }>(join(opts.outDir, 'files.jsonl'))
     expect(files.find((f) => f.file.endsWith('.pdf'))?.text ?? '').toContain('Annual report text')
+  })
+
+  it('records the text beside an image and the text of a link to a file', async () => {
+    const { opts } = await run('media')
+    const images = await jsonl<{ context: string }>(join(opts.outDir, 'images.jsonl'))
+    expect(images[0]?.context).toContain('This page links one file of each kind')
+    const files = await jsonl<{ linkText: string }>(join(opts.outDir, 'files.jsonl'))
+    expect(files.map((file) => file.linkText).sort()).toEqual(['The annual report', 'The raw data'])
   })
 
   it('skips the tiny icon and keeps the chart with its caption', async () => {
@@ -219,7 +227,7 @@ describe('download budget', () => {
     const cacheDir = await tempDir()
     const seed = `${server.url}/chain/0.html`
     await crawl(await options({ seeds: [seed], cacheDir }))
-    expect(await new DiskCache(cacheDir).get('http', seed)).not.toBeNull()
+    expect(await new DiskCache(cacheDir).get(RESPONSES, seed)).not.toBeNull()
     const lines: string[] = []
     await crawl(
       await options({
@@ -229,7 +237,7 @@ describe('download budget', () => {
         log: (line) => lines.push(line),
       }),
     )
-    expect(await new DiskCache(cacheDir).get('http', seed)).toBeNull()
+    expect(await new DiskCache(cacheDir).get(RESPONSES, seed)).toBeNull()
     expect(lines).toContainEqual(expect.stringMatching(/^note cache: removed \d+ oldest/))
   })
 })
@@ -531,7 +539,7 @@ describe('pages', () => {
     const readsByUrl = () => {
       const counts: Record<string, number> = {}
       for (const [namespace, url] of reads.mock.calls) {
-        if (namespace === 'http') counts[url] = (counts[url] ?? 0) + 1
+        if (namespace === RESPONSES) counts[url] = (counts[url] ?? 0) + 1
       }
       reads.mockClear()
       return counts
@@ -583,6 +591,29 @@ describe('revalidation', () => {
     const [page] = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
     expect(page).toMatchObject({ status: 200, cached: true })
     expect(page?.text).toContain('Revision 1 of a page')
+  })
+
+  it('asks with If-Modified-Since when the server sent a date and no ETag', async () => {
+    const date = 'Mon, 01 Dec 2025 00:00:00 GMT'
+    const asked: (string | undefined)[] = []
+    const site = await serve((req, res) => {
+      asked.push(req.headers['if-modified-since'])
+      if (req.headers['if-modified-since'] === date) return res.writeHead(304).end()
+      res.writeHead(200, { 'content-type': 'text/html', 'last-modified': date })
+      res.end('<main><h1>Dated</h1><p>A page with a date and no ETag.</p></main>')
+    })
+    try {
+      const seeds = [`${site.url}/dated`]
+      const cacheDir = await tempDir()
+      await crawl(await options({ seeds, cacheDir }))
+      const opts = await options({ seeds, cacheDir, refresh: true })
+      await crawl(opts)
+      expect(asked).toEqual([undefined, date])
+      const [page] = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
+      expect(page).toMatchObject({ status: 200, cached: true })
+    } finally {
+      await site.close()
+    }
   })
 
   it('replaces the cached page when the ETag has changed', async () => {
@@ -665,6 +696,39 @@ describe('scope, skip and seeds', () => {
     )
     expect(pagePaths(server).sort()).toEqual(['/area/start.html', '/chain/0.html'])
     expect(result.pages).toBe(2)
+  })
+
+  it('leaves links marked nofollow alone, and names each one it left out once', async () => {
+    const pages: Record<string, string> = {
+      '/': '<a href="/plain">p</a> <a rel="nofollow" href="/marked">m</a> <a rel="noopener nofollow" href="/marked.pdf">f</a> <a rel="nofollow" href="/both">b</a> <a rel="nofollow" href="https://elsewhere.test/">e</a> <a rel="nofollow" href="/marked.mp4">v</a>',
+      '/plain':
+        '<a rel="nofollow" href="/marked">m</a> <a rel="nofollow" href="/m%61rked">m</a> <a href="/both">b</a>',
+    }
+    const site = await serve((req, res) => {
+      const path = String(req.url)
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end(`<main><h1>${path}</h1><p>The page at ${path}.</p>${pages[path] ?? ''}</main>`)
+    })
+    try {
+      const opts = await options({ seeds: [`${site.url}/`], level: 2 })
+      const result = await crawl(opts)
+      expect([...site.requests].sort()).toEqual(['/', '/both', '/plain', '/robots.txt'])
+      const reason = 'the site marked the link nofollow'
+      expect(result.skipped).toEqual([
+        { url: `${site.url}/marked`, reason },
+        { url: `${site.url}/marked.pdf`, reason },
+      ])
+      const run = JSON.parse(await readFile(join(opts.outDir, 'run.json'), 'utf8'))
+      expect(run.skipped).toEqual(result.skipped)
+      expect(run.counts.skipped).toBe(2)
+      const [start] = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
+      expect(start?.links.slice(0, 2)).toEqual([
+        { url: `${site.url}/plain`, text: 'p' },
+        { url: `${site.url}/marked`, text: 'm', nofollow: true },
+      ])
+    } finally {
+      await site.close()
+    }
   })
 
   it('crawls each start page to the level, inside its own host, and each URL once', async () => {
@@ -846,7 +910,7 @@ describe('private addresses', () => {
   async function publicSeed(image: string) {
     const cacheDir = await tempDir()
     const seed = 'http://public.test/start.html'
-    await new DiskCache(cacheDir).put('http', {
+    await new DiskCache(cacheDir).put(RESPONSES, {
       url: seed,
       finalUrl: seed,
       status: 200,
@@ -923,10 +987,6 @@ describe('private addresses', () => {
         calls++
         throw new Error('rendered a refused address')
       },
-      fetchText: async () => {
-        calls++
-        return { status: 404, text: '' }
-      },
       fetchBytes: async () => {
         calls++
         throw new Error('downloaded a refused address')
@@ -989,9 +1049,6 @@ describe('app shells', () => {
           screenshots: [],
         }
       },
-      async fetchText() {
-        return { status: 404, text: '' }
-      },
       async fetchBytes() {
         return { status: 404, headers: {}, body: Buffer.alloc(0) }
       },
@@ -1036,9 +1093,6 @@ describe('app shells', () => {
         calls.push(url)
         return { status: 404, finalUrl: url, html: '', screenshots: [] }
       },
-      async fetchText() {
-        return { status: 404, text: '' }
-      },
       async fetchBytes() {
         return { status: 404, headers: {}, body: Buffer.alloc(0) }
       },
@@ -1082,10 +1136,10 @@ describe('browser tier', () => {
         const base = { status: 200, finalUrl: url, html: READY, screenshots: [] }
         return { ...base, ...answer(url, calls.length) }
       },
-      async fetchText() {
-        return robots ? { status: 200, text: robots } : { status: 404, text: '' }
-      },
-      async fetchBytes(url) {
+      async fetchBytes(url): Promise<FetchedBytes> {
+        if (url.endsWith('/robots.txt')) {
+          return { status: robots ? 200 : 404, headers: {}, body: Buffer.from(robots) }
+        }
         downloads.push(url)
         return {
           status: 200,
@@ -1171,7 +1225,8 @@ describe('browser tier', () => {
     await recordSite('work', SEED)
     const links = ['/logout', '/auth/signout?next=/', '/account/delete', '/list/unsubscribe?id=1']
     const anchors = [...links, '/reports'].map((href) => `<a href="${href}">${href}</a>`).join('')
-    const html = READY.replace('</main>', `${anchors}</main>`)
+    const marked = ['/sign-out', '/help'].map((href) => `<a rel="nofollow" href="${href}">x</a>`)
+    const html = READY.replace('</main>', `${anchors}${marked.join('')}</main>`)
 
     const signedIn = fake((url) => (url === SEED ? { html } : {}))
     const opts = await options({
@@ -1185,6 +1240,10 @@ describe('browser tier', () => {
     expect(signedIn.calls.map((call) => call.url)).toEqual([SEED, 'https://example.test/reports'])
     const run = JSON.parse(await readFile(join(opts.outDir, 'run.json'), 'utf8'))
     expect(run.options.skip).toEqual(PROFILE_SKIP)
+    // As without the mark, a sign-out link is not listed: `skip` in the options says why.
+    expect(run.skipped).toEqual([
+      { url: 'https://example.test/help', reason: 'the site marked the link nofollow' },
+    ])
 
     // Without a profile the same links are followed.
     const plain = fake((url) => (url === SEED ? { html } : {}))
@@ -1258,13 +1317,9 @@ describe('browser tier', () => {
             const inner = await fake(() => ({ html }), '', 'text/csv').renderer()
             return {
               render: inner.render,
-              async fetchText(url) {
+              async fetchBytes(url, limits) {
                 chrome.urls.push(url)
-                return inner.fetchText(url)
-              },
-              async fetchBytes(url) {
-                chrome.urls.push(url)
-                return inner.fetchBytes(url)
+                return inner.fetchBytes(url, limits)
               },
               async close() {
                 chrome.closed++
@@ -1620,11 +1675,17 @@ describe('failures', () => {
   })
 
   it('counts a start page that cannot be written as failed', async () => {
-    server = await startFixture()
-    const opts = await options({ seeds: [`${server.url}/chain/0.html`] })
-    // A file where the pages/ folder should be makes writing the page throw.
-    await writeFile(join(opts.outDir, 'pages'), 'not a directory')
-    const result = await crawl(opts)
+    const outDir = await tempDir()
+    const site = await serve((_req, res) => {
+      // A file where the pages/ folder should be makes writing the page throw. It comes after the
+      // run has claimed its folder, which would be refused with it.
+      void writeFile(join(outDir, 'pages'), 'not a directory').then(() => {
+        res.writeHead(200, { 'content-type': 'text/html' })
+        res.end('<main><h1>Page</h1><p>Text.</p></main>')
+      })
+    })
+    const opts = await options({ seeds: [`${site.url}/`], outDir })
+    const result = await crawl(opts).finally(site.close)
     expect(result.seedFailed).toBe(true)
     expect(result.failed).toBe(1)
     const [page] = await jsonl<PageRecord>(join(opts.outDir, 'pages.jsonl'))
@@ -1712,6 +1773,7 @@ describe('retries', () => {
         maxRetryAfterMs: 5_000,
         attempts: 1,
         renderer: () => Promise.reject(new Error('no browser in this test')),
+        runningRenderer: () => null,
       })
       const first = await fetcher.get(`${site.url}/a`, { maxBytes: 1024 * 1024 })
       expect(first).toMatchObject({ type: 'failed', status: 503 })
@@ -1796,6 +1858,160 @@ describe('retries', () => {
     } finally {
       await site.close()
     }
+  })
+})
+
+describe('a Chrome that starts slowly', () => {
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+  /** Stand-in Chromes that take `startMs` to open and note when each request is sent. */
+  const slowChromes = (
+    startMs: number,
+    onSent: (chrome: { number: number; die: () => void }, sent: number) => void = () => {},
+  ) => {
+    const sent: { url: string; at: number; chrome: number }[] = []
+    let opened = 0
+    const open = async (): Promise<Renderer> => {
+      const number = ++opened
+      await wait(startMs)
+      let dead = false
+      const note = (url: string) => {
+        if (dead) throw new Error('Chrome has gone')
+        sent.push({ url, at: Date.now(), chrome: number })
+        onSent({ number, die: () => (dead = true) }, sent.length)
+      }
+      return {
+        userAgent: `Chrome ${number}`,
+        async render(url) {
+          note(url)
+          const text = `<main><h1>${url}</h1><p>The text of ${url}.</p></main>`
+          return { status: 200, finalUrl: url, html: text, screenshots: [] }
+        },
+        async fetchBytes(url) {
+          note(url)
+          const robots = url.endsWith('/robots.txt')
+          return {
+            status: 200,
+            headers: { 'content-type': robots ? 'text/plain' : 'image/png' },
+            body: Buffer.from(robots ? 'User-agent: *\nAllow: /\n' : 'x'),
+          }
+        },
+        closed: () => dead,
+        async close() {},
+      }
+    }
+    return { sent, open, opened: () => opened }
+  }
+
+  /** The time between each request and the one before it. */
+  const gaps = (sent: { at: number }[]) =>
+    sent.slice(1).map((request, n) => request.at - (sent[n]?.at ?? 0))
+
+  const pages = ['1', '2', '3'].map((name) => `https://example.test/${name}`)
+  // The gap is 0.75 to 1.25 times the delay; 20 ms are left for the timers.
+  const paced = { browser: true, delayMs: 200, allowPrivate: true }
+  const SHORTEST_GAP_MS = 130
+
+  it('keeps the delay between start pages that waited for it', async () => {
+    const chrome = slowChromes(700)
+    const settings = { ...paced, ignoreRobots: true, renderer: chrome.open }
+    const result = await crawl(await options({ seeds: pages, ...settings }))
+    expect(result.pages).toBe(3)
+    expect(Math.min(...gaps(chrome.sent))).toBeGreaterThan(SHORTEST_GAP_MS)
+  })
+
+  it('keeps the delay between two robots.txt files of one host', async () => {
+    const chrome = slowChromes(700)
+    const seeds = ['http://example.test/1', 'https://example.test/2']
+    await crawl(await options({ seeds, ...paced, renderer: chrome.open }))
+    expect(chrome.sent.filter((request) => request.url.endsWith('/robots.txt'))).toHaveLength(2)
+    expect(Math.min(...gaps(chrome.sent))).toBeGreaterThan(SHORTEST_GAP_MS)
+  })
+
+  it('keeps the delay when it dies and another one starts', async () => {
+    const chrome = slowChromes(700, ({ die }, sent) => {
+      if (sent === 1) die()
+    })
+    const settings = { ...paced, ignoreRobots: true, renderer: chrome.open }
+    const seeds = [...pages, 'https://example.test/4']
+    const result = await crawl(await options({ seeds, ...settings }))
+    expect(result.pages).toBe(4)
+    expect(chrome.sent.map((request) => request.chrome)).toEqual([1, 2, 2, 2])
+    expect(Math.min(...gaps(chrome.sent))).toBeGreaterThan(SHORTEST_GAP_MS)
+  })
+
+  it('keeps the delay between files that need a second one, without the profile', async () => {
+    process.env.TRAWL_PROFILES_DIR = await tempDir()
+    try {
+      await recordSite('work', 'https://example.test/')
+      const chrome = slowChromes(700)
+      const images = [1, 2, 3].map((n) => `<img src="https://files.test/${n}.png">`).join('')
+      const open = async (): Promise<Renderer> => ({
+        ...(await chrome.open()),
+        render: async (url) => ({
+          status: 200,
+          finalUrl: url,
+          html: `<main><h1>Page</h1><p>Text.</p>${images}</main>`,
+          screenshots: [],
+        }),
+      })
+      const settings = { ...paced, ignoreRobots: true, profile: 'work', renderer: open }
+      await crawl(await options({ seeds: ['https://example.test/'], ...settings }))
+      expect(chrome.opened()).toBe(2)
+      expect(chrome.sent.map((request) => request.chrome)).toEqual([2, 2, 2])
+      expect(Math.min(...gaps(chrome.sent))).toBeGreaterThan(SHORTEST_GAP_MS)
+    } finally {
+      delete process.env.TRAWL_PROFILES_DIR
+    }
+  })
+
+  it('asks a new one for robots.txt when the first dies while it reads it', async () => {
+    const chrome = slowChromes(0, ({ die }, sent) => {
+      if (sent > 1) return
+      die()
+      throw new Error('Chrome has gone')
+    })
+    const seeds = ['https://example.test/1']
+    const settings = { ...paced, delayMs: 0, renderer: chrome.open }
+    expect(await crawl(await options({ seeds, ...settings }))).toMatchObject({ pages: 1 })
+    expect(chrome.sent.map(({ url, chrome }) => [new URL(url).pathname, chrome])).toEqual([
+      ['/robots.txt', 1],
+      ['/robots.txt', 2],
+      ['/1', 2],
+    ])
+  })
+
+  it('fails the pages, and ends, when every Chrome dies before it is used', async () => {
+    const opts = await options({
+      seeds: pages,
+      ...paced,
+      delayMs: 20,
+      ignoreRobots: true,
+      renderer: async () => {
+        const inner = await slowChromes(5).open()
+        const usableUntil = Date.now()
+        return { ...inner, closed: () => Date.now() >= usableUntil }
+      },
+    })
+    expect(await crawl(opts)).toMatchObject({ pages: 0, failed: 3 })
+  })
+
+  it('records the User-Agent it sent when it dies and cannot start again', async () => {
+    const chrome = slowChromes(0, ({ die }) => die())
+    let starts = 0
+    const opts = await options({
+      seeds: pages,
+      ...paced,
+      delayMs: 0,
+      concurrency: 1,
+      ignoreRobots: true,
+      userAgent: null,
+      renderer: () =>
+        ++starts === 1 ? chrome.open() : Promise.reject(new Error('Chrome cannot start')),
+    })
+    expect(await crawl(opts)).toMatchObject({ pages: 1, failed: 2 })
+    const run = JSON.parse(await readFile(join(opts.outDir, 'run.json'), 'utf8'))
+    expect(run.options.userAgent).toBe('Chrome 1')
   })
 })
 

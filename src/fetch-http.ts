@@ -1,5 +1,6 @@
 import type { Dispatcher } from 'undici'
-import type { CachedResponse, DiskCache } from './cache.ts'
+import { type CachedResponse, type DiskCache, RESPONSES } from './cache.ts'
+import { type ByteLimit, limitFor } from './renderer.ts'
 
 export interface FetchedResponse {
   url: string
@@ -19,7 +20,7 @@ export interface HttpOptions {
   /** Sent as the User-Agent; null sends Node's own. */
   userAgent: string | null
   timeoutMs: number
-  maxBytes: number
+  maxBytes: ByteLimit
   accept?: string
   cache?: DiskCache | null
   refresh?: boolean
@@ -35,8 +36,6 @@ export interface HttpOptions {
   dispatcher?: Dispatcher
 }
 
-const NAMESPACE = 'http'
-
 /** Statuses trawl follows to their `location` itself, one hop at a time. */
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
@@ -46,14 +45,22 @@ function headerRecord(headers: Headers): Record<string, string> {
   return record
 }
 
-async function readCapped(response: Response, maxBytes: number) {
+/**
+ * A body up to `maxBytes`. An error page that breaks off is kept as far as it came, because its
+ * status and headers say whether to wait or stop. A timeout is not such a break, so it rejects.
+ */
+async function readCapped(response: Response, maxBytes: number, signal: AbortSignal) {
   const reader = response.body?.getReader()
   if (!reader) return { body: Buffer.alloc(0), truncated: false }
   const chunks: Uint8Array[] = []
   let total = 0
   while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
+    const piece = await reader.read().catch((error: unknown) => {
+      if (response.status < 400 || signal.aborted) throw error
+      return null
+    })
+    if (!piece || piece.done) break
+    const { value } = piece
     total += value.byteLength
     if (total > maxBytes) {
       chunks.push(value.subarray(0, value.byteLength - (total - maxBytes)))
@@ -89,7 +96,7 @@ function fromCache(url: string, hit: CachedResponse, options: HttpOptions): Fetc
 export async function httpGet(url: string, options: HttpOptions): Promise<FetchedResponse> {
   const cache = options.cache ?? null
   const hit =
-    options.hit !== undefined ? options.hit : cache ? await cache.get(NAMESPACE, url) : null
+    options.hit !== undefined ? options.hit : cache ? await cache.get(RESPONSES, url) : null
   if (hit && !options.refresh) {
     return fromCache(url, hit, options)
   }
@@ -129,7 +136,8 @@ export async function httpGet(url: string, options: HttpOptions): Promise<Fetche
       aborted: false,
     }
   }
-  if (options.shouldAbort?.(contentType)) {
+  // An error page is read whatever its kind, because it may be a bot check.
+  if (response.status < 400 && options.shouldAbort?.(contentType)) {
     await response.body?.cancel()
     return {
       url,
@@ -144,7 +152,8 @@ export async function httpGet(url: string, options: HttpOptions): Promise<Fetche
     }
   }
 
-  const { body, truncated } = await readCapped(response, options.maxBytes)
+  const maxBytes = limitFor(options.maxBytes, contentType)
+  const { body, truncated } = await readCapped(response, maxBytes, signal)
   return {
     url,
     finalUrl: url,

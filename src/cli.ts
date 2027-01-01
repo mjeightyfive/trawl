@@ -1,20 +1,71 @@
 #!/usr/bin/env node
-import { readdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, stat } from 'node:fs/promises'
 import { extname, join, resolve } from 'node:path'
 import { Command, InvalidArgumentError, Option } from 'commander'
 import { defaultCacheDir } from './cache.ts'
 import { crawl, VERSION } from './crawl.ts'
 import { extractFiles } from './extract-files.ts'
-import { profileRefusal } from './profiles.ts'
+import { sleep } from './hosts.ts'
+import { OutputFolderError } from './output.ts'
+import { profileDir, profileRefusal } from './profiles.ts'
 import type { Scope } from './types.ts'
 import { normalizeUrl, parseKinds } from './url.ts'
 
-const log = (line: string) => process.stderr.write(`${line}\n`)
+/** Streams whose reader has gone away, as with a closed terminal or `| head -1`. */
+const gone = new Set<NodeJS.WriteStream>()
+for (const stream of [process.stdout, process.stderr]) {
+  // Without a listener this error ends the process, and the run loses its report.
+  stream.on('error', () => gone.add(stream))
+}
+
+/** Lines that wait because the reader of a pipe is slow, and how many it has taken. */
+const held: string[] = []
+let taken = 0
+
+/** Hands stderr one line at a time, so `taken` shows whether a slow reader still reads. */
+function writeHeld(): void {
+  if (process.stderr.writableLength > 0) return
+  const line = held.shift()
+  if (line === undefined) return
+  process.stderr.write(line, (error) => {
+    if (error) return
+    taken++
+    writeHeld()
+  })
+}
+
+const log = (line: string) => {
+  if (gone.has(process.stderr)) return
+  held.push(`${line}\n`)
+  writeHeld()
+}
+
+/** How long a reader may take no line at all before the command ends without it. */
+const READER_LIMIT_MS = 60_000
+
+/** Whether a reader that is still there has not taken everything yet. */
+const waiting = () =>
+  (!gone.has(process.stdout) && process.stdout.writableLength > 0) ||
+  (!gone.has(process.stderr) && held.length + process.stderr.writableLength > 0)
+
+/** Waits until stdout and stderr have handed over what they hold, or nobody reads it. */
+async function handedOver(): Promise<void> {
+  let before = taken
+  let since = Date.now()
+  while (waiting()) {
+    if (Date.now() - since > READER_LIMIT_MS) return
+    await sleep(20)
+    if (taken !== before) {
+      before = taken
+      since = Date.now()
+    }
+  }
+}
 
 function integer(min: number) {
   return (value: string) => {
     const number = Number(value)
-    if (!Number.isInteger(number) || number < min) {
+    if (value.trim() === '' || !Number.isInteger(number) || number < min) {
       throw new InvalidArgumentError(`Expected a whole number of at least ${min}.`)
     }
     return number
@@ -64,16 +115,75 @@ function stamp(date = new Date()): string {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
 }
 
-/** First Ctrl-C lets in-flight requests finish and writes the run; the second quits. */
-function interruptible(): { signal: AbortSignal; release: () => void } {
+/** Says what is wrong with the command, and exits before any work. */
+function usageError(message: string): never {
+  log(message)
+  process.exit(2)
+}
+
+const refuseFolder = (error: unknown): never => {
+  if (error instanceof OutputFolderError) usageError(error.message)
+  throw error
+}
+
+/**
+ * `trawl-out/<name>-<time>`, made here. A second run in the same second finds the name taken,
+ * and gets a number after it.
+ */
+async function newFolder(name: string): Promise<string> {
+  const base = resolve('trawl-out', `${name}-${stamp()}`)
+  for (let n = 1; ; n++) {
+    const dir = n === 1 ? base : `${base}-${n}`
+    try {
+      await mkdir(resolve('trawl-out'), { recursive: true })
+      await mkdir(dir)
+      return dir
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await isFolder(dir)))
+        usageError(`Cannot make ${dir}: ${(error as Error).message}`)
+    }
+  }
+}
+
+const isFolder = (path: string) =>
+  stat(path).then(
+    (info) => info.isDirectory(),
+    () => false,
+  )
+
+/**
+ * The first Ctrl-C lets the work in hand finish and writes the run; the second quits. A closed
+ * terminal (SIGHUP) or a time limit (SIGTERM) stops the run like the first Ctrl-C. They never quit
+ * at once, because a closing terminal can send its signal twice, and they do not count as a
+ * Ctrl-C.
+ */
+function interruptible(finishing: string): { signal: AbortSignal; release: () => void } {
   const controller = new AbortController()
-  const onSigint = () => {
-    if (controller.signal.aborted) process.exit(130)
-    log('Stopping: finishing requests in flight. Press Ctrl-C again to quit now.')
+  let pressed = false
+  const stop = () => {
+    if (controller.signal.aborted) return
+    log(`Stopping: finishing ${finishing}. Press Ctrl-C again to quit now.`)
     controller.abort()
   }
+  const onSigint = () => {
+    if (pressed) process.exit(130)
+    pressed = true
+    if (controller.signal.aborted) log('Still stopping. Press Ctrl-C again to quit now.')
+    stop()
+  }
   process.on('SIGINT', onSigint)
-  return { signal: controller.signal, release: () => process.off('SIGINT', onSigint) }
+  process.on('SIGTERM', stop)
+  process.on('SIGHUP', stop)
+  return {
+    signal: controller.signal,
+    release: () => {
+      process.off('SIGINT', onSigint)
+      // A stopped run is about to end, and a closing terminal's second signal may still come.
+      if (controller.signal.aborted) return
+      process.off('SIGTERM', stop)
+      process.off('SIGHUP', stop)
+    },
+  }
 }
 
 const program = new Command()
@@ -84,10 +194,15 @@ const program = new Command()
   // An option after a subcommand's name is that subcommand's, even where the crawl has one
   // of the same name (login --profile, extract -o).
   .enablePositionalOptions()
-  .exitOverride((error) => {
-    if (error.code === 'commander.helpDisplayed' || error.code === 'commander.version')
-      process.exit(0)
-    process.exit(2)
+  .exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2))
+  // Without this, "help" is read as a start page, because a crawl needs no command name.
+  .helpCommand(true)
+  .hook('preSubcommand', (crawlCommand, command) => {
+    const early = crawlCommand.options.find(
+      (option) => crawlCommand.getOptionValueSource(option.attributeName()) === 'cli',
+    )
+    if (early)
+      usageError(`Write ${early.flags} after "${command.name()}"; before it, trawl ignores it.`)
   })
 
 program
@@ -165,7 +280,6 @@ program
       }
     }
     const firstHost = new URL(urls[0] as string).host
-    const outDir = resolve(options.out ?? join('trawl-out', `${firstHost}-${stamp()}`))
     if (options.ocr) {
       const { findEngine, NO_ENGINE } = await import('./ocr.ts')
       if (!(await findEngine('auto'))) {
@@ -173,7 +287,8 @@ program
         process.exit(2)
       }
     }
-    const interrupt = interruptible()
+    const outDir = options.out ? resolve(options.out) : await newFolder(firstHost)
+    const interrupt = interruptible('requests in flight')
     const result = await crawl({
       seeds: urls,
       level: options.level,
@@ -204,7 +319,7 @@ program
       attempts: 4,
       signal: interrupt.signal,
       log,
-    })
+    }).catch(refuseFolder)
     interrupt.release()
 
     log('')
@@ -217,7 +332,9 @@ program
       log(`Stopped crawling ${blocked.host}: ${blocked.reason}.`)
     }
     if (result.skipped.length > 0)
-      log(`${result.skipped.length} URLs skipped; reasons in run.json.`)
+      log(
+        `${result.skipped.length} URLs skipped${result.reportLost ? '' : '; reasons in run.json'}.`,
+      )
     log(`Output: ${outDir}`)
 
     let ocrFailed = false
@@ -230,7 +347,8 @@ program
         ocrFailed = true
       }
     }
-    process.exitCode = result.seedFailed || ocrFailed ? 1 : result.interrupted ? 130 : 0
+    const failed = result.seedFailed || result.reportLost || ocrFailed
+    process.exitCode = failed ? 1 : result.interrupted ? 130 : 0
   })
 
 program
@@ -243,8 +361,22 @@ program
       log(`Not an http(s) URL: ${url}`)
       process.exit(2)
     }
+    try {
+      profileDir(options.profile)
+    } catch (error) {
+      usageError((error as Error).message)
+    }
     const { login } = await import('./fetch-browser.ts')
-    await login(url, options.profile, log)
+    try {
+      await login(url, options.profile, log)
+    } catch (error) {
+      // The message goes on for many lines. Of these, the last one Chrome wrote itself says why.
+      const lines = String((error as Error).message).split('\n')
+      const said = lines.map((line) => /^\[pid=\d+\]\[err\] (.+)/.exec(line)?.[1]).findLast(Boolean)
+      log(`Sign-in failed: ${lines[0]}${said ? ` (${said})` : ''}`)
+      process.exitCode = 1
+      return
+    }
     log(`Saved. Crawl with: trawl ${url} --profile ${options.profile}`)
   })
 
@@ -255,6 +387,8 @@ program
   .option('-o, --out <dir>', 'output directory')
   .option('--url <url>', 'the page address, when a single file does not record it')
   .action(async (paths: string[], options: { out?: string; url?: string }) => {
+    if (options.url !== undefined && !normalizeUrl(options.url))
+      usageError(`Not an http(s) URL: ${options.url}`)
     const files: string[] = []
     for (const path of paths) {
       const info = await stat(path).catch(() => null)
@@ -274,12 +408,22 @@ program
       log('No .html files found.')
       process.exit(2)
     }
-    const outDir = resolve(options.out ?? join('trawl-out', `extract-${stamp()}`))
-    const result = await extractFiles({ files, outDir, url: options.url ?? null, log })
+    if (options.url && files.length > 1)
+      usageError(`--url gives the address of one file, and ${files.length} were found.`)
+    const outDir = options.out ? resolve(options.out) : await newFolder('extract')
+    const interrupt = interruptible('the file being read')
+    const result = await extractFiles({
+      files,
+      outDir,
+      url: options.url ?? null,
+      signal: interrupt.signal,
+      log,
+    }).catch(refuseFolder)
+    interrupt.release()
     log(
       `${result.pages} pages, ${result.failed} failed, ${result.tableRows} table rows. Output: ${outDir}`,
     )
-    process.exitCode = result.failed > 0 ? 1 : 0
+    process.exitCode = result.failed > 0 || result.reportLost ? 1 : result.interrupted ? 130 : 0
   })
 
 program
@@ -323,3 +467,8 @@ program
   })
 
 await program.parseAsync()
+// On a pipe, exiting drops the lines that its reader has not taken yet.
+await handedOver()
+// A Chrome that would not close must not keep the command open; Playwright ends it as this
+// process exits.
+process.exit()

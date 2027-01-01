@@ -15,6 +15,8 @@ export interface RobotsRules {
   isAllowed(url: string): boolean
   crawlDelaySeconds: number | null
   sitemaps: string[]
+  /** No answer came at all, so what these rules forbid is not the site's own refusal. */
+  unreachable?: boolean
 }
 
 /**

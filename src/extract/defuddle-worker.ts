@@ -1,5 +1,11 @@
 import { parentPort } from 'node:worker_threads'
 import { Defuddle } from 'defuddle/node'
+import {
+  keepSectionsNamedByHeading,
+  longParagraphs,
+  missingParagraphs,
+  removeHiddenAsides,
+} from './main-content.ts'
 import { parseDocument } from './parse.ts'
 import { prepareDocumentTables } from './tables.ts'
 import { flattenLayoutTables, inlineAccessibleNames } from './text.ts'
@@ -19,8 +25,13 @@ export type BodyResponse =
       title: string
       author: string
       published: string
+      /** Long paragraphs of the main content that are not in `content`. */
+      missing: string[]
     }
   | { id: number; ok: false; error: string }
+
+const CUT_OFF_PARAGRAPHS = 3
+const SLOW_PAGE_MS = 5_000
 
 parentPort?.on('message', async ({ id, html, url }: BodyRequest) => {
   try {
@@ -52,10 +63,30 @@ parentPort?.on('message', async ({ id, html, url }: BodyRequest) => {
     for (const item of doc.querySelectorAll('#references li[id]')) {
       item.removeAttribute('id')
     }
+    keepSectionsNamedByHeading(doc)
+    removeHiddenAsides(doc)
     prepareDocumentTables(doc)
     inlineAccessibleNames(doc)
     flattenLayoutTables(doc)
-    const result = await Defuddle(doc, url, { separateMarkdown: true, useAsync: false })
+    const paragraphs = longParagraphs(doc)
+    const read = async (removeContentPatterns: boolean) => {
+      const result = await Defuddle(doc, url, {
+        separateMarkdown: true,
+        useAsync: false,
+        removeContentPatterns,
+      })
+      const content = parseDocument(`<body>${result.content ?? ''}</body>`, url)
+      return { result, missing: missingParagraphs(paragraphs, content) }
+    }
+    const started = performance.now()
+    let { result, missing } = await read(true)
+    // Defuddle cuts an article off after a line such as "© 2024 Ann Lee" or "Comments". When
+    // that took several paragraphs, read the page again without those patterns, unless the page
+    // is so slow that a second pass could reach the time limit.
+    if (missing.length >= CUT_OFF_PARAGRAPHS && performance.now() - started < SLOW_PAGE_MS) {
+      const whole = await read(false)
+      if (missing.length - whole.missing.length >= CUT_OFF_PARAGRAPHS) ({ result, missing } = whole)
+    }
     parentPort?.postMessage({
       id,
       ok: true,
@@ -64,6 +95,7 @@ parentPort?.on('message', async ({ id, html, url }: BodyRequest) => {
       title: result.title ?? '',
       author: result.author ?? '',
       published: result.published ?? '',
+      missing,
     } satisfies BodyResponse)
   } catch (error) {
     parentPort?.postMessage({

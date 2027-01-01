@@ -29,6 +29,7 @@ export class HostQueue {
   readonly host: string
   private concurrency: number
   private delayMs: number
+  private floorMs = 0
   private active = 0
   private nextAt = 0
   private pausedUntil = 0
@@ -50,9 +51,10 @@ export class HostQueue {
     )
   }
 
-  /** `Crawl-delay` is a floor, never a ceiling. */
+  /** `Crawl-delay` is a floor, never a ceiling: the jitter does not go below it. */
   raiseDelay(ms: number): void {
     this.delayMs = Math.max(this.delayMs, ms)
+    this.floorMs = Math.max(this.floorMs, ms)
   }
 
   pause(ms: number): void {
@@ -64,7 +66,7 @@ export class HostQueue {
   }
 
   private gap(): number {
-    return this.delayMs === 0 ? 0 : this.delayMs * (0.75 + Math.random() * 0.5)
+    return Math.max(this.floorMs, this.delayMs * (0.75 + Math.random() * 0.5))
   }
 
   async acquire(): Promise<void> {

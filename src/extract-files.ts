@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { closeExtraction, extractDocument } from './extract/document.ts'
 import { decodeHtml } from './fetch-http.ts'
-import { Output } from './output.ts'
+import { logLost, Output } from './output.ts'
 import { blankRecord, type RecordSource, toPageRecord } from './record.ts'
 import { normalizeUrl } from './url.ts'
 
@@ -40,13 +40,25 @@ export async function extractFiles(options: {
   files: string[]
   outDir: string
   url: string | null
+  /** Stops after the file being read; the tables and `run.json` are still written. */
+  signal?: AbortSignal
   log: (line: string) => void
-}): Promise<{ pages: number; failed: number; tableRows: number }> {
+}): Promise<{
+  pages: number
+  failed: number
+  tableRows: number
+  /** Set when the run was stopped. */
+  interrupted?: true
+  /** Set when `run.json` could not be written, so the command exits 1. */
+  reportLost?: true
+}> {
+  const stopping = () => options.signal?.aborted ?? false
   // Read every file first, since the first web address among them names the primary host. The
   // bytes are decoded as a crawl decodes a response without a charset header: by
   // `<meta charset>`, else UTF-8. A file that cannot be read is kept, to fail on its own below.
   const files: { path: string; html: string | null; error: string | null }[] = []
   for (const path of options.files) {
+    if (stopping()) break
     try {
       files.push({ path, html: decodeHtml(await readFile(path), ''), error: null })
     } catch (error) {
@@ -65,9 +77,11 @@ export async function extractFiles(options: {
 
   let pages = 0
   let tableRows = 0
+  let reportLost = false
   const failures: { path: string; error: string }[] = []
   try {
     for (const [i, file] of files.entries()) {
+      if (stopping()) break
       const url = urls[i] as string
       // A file that cannot be read or extracted gets an error record; the rest still run.
       try {
@@ -84,18 +98,30 @@ export async function extractFiles(options: {
         const text = message(error)
         failures.push({ path: file.path, error: text })
         options.log(`fail ${file.path}: ${text}`)
-        await output.writePage(blankRecord(fromFile(url, 0), text))
+        // A row that is lost too, as on a full disk, is in the list that `finish` returns.
+        await output.writePage(blankRecord(fromFile(url, 0), text)).catch(() => {})
       }
     }
-    await output.finish({
+    const lost = await output.finish({
       tool: 'trawl',
       command: 'extract',
       files: files.map((file, i) => ({ path: file.path, url: urls[i] })),
       counts: { pages, failed: failures.length, tableRows },
+      interrupted: stopping(),
+      skipped: options.files
+        .slice(pages + failures.length)
+        .map((path) => ({ path, reason: 'interrupted' })),
       failures,
     })
+    reportLost = logLost(lost, options.log)
   } finally {
     await closeExtraction()
   }
-  return { pages, failed: failures.length, tableRows }
+  return {
+    pages,
+    failed: failures.length,
+    tableRows,
+    ...(stopping() ? { interrupted: true } : {}),
+    ...(reportLost ? { reportLost: true } : {}),
+  }
 }

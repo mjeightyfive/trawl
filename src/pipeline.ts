@@ -3,14 +3,20 @@ import type { CrawlOptions } from './crawl.ts'
 import { looksLikeAppShell } from './detect.ts'
 import { extractDocument } from './extract/document.ts'
 import { decodeHtml, type FetchedResponse } from './fetch-http.ts'
-import { type Fetcher, type FetchOutcome, type NotOk, outcomeReason } from './fetcher.ts'
+import {
+  type Fetcher,
+  type FetchOutcome,
+  type NotOk,
+  outcomeReason,
+  type RenderOutcome,
+} from './fetcher.ts'
 import type { Frontier, LeafTask, PageTask, Task } from './frontier.ts'
 import type { RenderMemory } from './hosts.ts'
 import type { LeafContext, Output } from './output.ts'
 import { blankRecord, toPageRecord } from './record.ts'
-import type { Screenshot } from './renderer.ts'
+import { NO_CHROME, type Screenshot } from './renderer.ts'
 import type { RunReport } from './report.ts'
-import type { Extracted, LeafKind, Via } from './types.ts'
+import type { Extracted, Kind, LeafKind, Via } from './types.ts'
 import { hostOf, inScope, kindOfContentType, kindOfUrl, normalizeUrl } from './url.ts'
 
 /** Types that say nothing about what a file is, so the link's extension decides. */
@@ -31,6 +37,8 @@ export interface PipelineContext {
   report: RunReport
   /** Whether a URL matches --skip, a profile's own patterns included. */
   skip: (url: string) => boolean
+  /** Why the run's profile is not for this URL, or null when it is or there is none. */
+  outsideProfile: (url: string) => string | null
 }
 
 /**
@@ -38,17 +46,54 @@ export interface PipelineContext {
  * written, and its links and images queued; a leaf is fetched and saved within the budget.
  */
 export function pagePipeline(context: PipelineContext) {
-  const { options, fetcher, output, renderMemory, frontier, report, skip } = context
+  const { options, fetcher, output, renderMemory, frontier, report, skip, outsideProfile } = context
+
+  let chromeMissed = false
+  /** What the screen says of an error: one line, and what to do about a missing Chrome only once. */
+  const brief = (error: string) => {
+    const [line = ''] = error.split('\n')
+    if (!line.startsWith(NO_CHROME)) return line
+    if (chromeMissed) return NO_CHROME
+    chromeMissed = true
+    // --http does not go with a profile, and a run that has it needs Chrome for this page.
+    return options.browser && !options.profile ? `${line} Or crawl without it: --http` : line
+  }
+
+  /**
+   * Asks for `url`, and notes the addresses its redirects led to. A page that moves on by itself and
+   * finds nothing there is read itself: then the addresses after it were not reached. When such a page
+   * had changed its own address first, they count as reached all the same.
+   */
+  const follow = async <T extends FetchOutcome | RenderOutcome>(
+    url: string,
+    refused: (to: string) => string | null,
+    ask: (redirect: (to: string) => string | null) => Promise<T>,
+  ): Promise<T> => {
+    const steps: string[] = []
+    const outcome = await ask((to) => {
+      steps.push(to)
+      return refused(to)
+    })
+    const got: FetchOutcome | RenderOutcome = outcome
+    if (got.type === 'ok') {
+      const { finalUrl } = 'result' in got ? got.result : got.response
+      const end = normalizeUrl(finalUrl) ?? url
+      // An address that is no step is the one a page gave itself, where the last step led.
+      if (end === url || steps.includes(end)) steps.length = steps.lastIndexOf(end) + 1
+    }
+    for (const step of steps) frontier.noteReached(step)
+    return outcome
+  }
 
   const fail = async (task: PageTask, status: number, error: string) => {
     task.recorded = true
     report.failed++
     if (task.depth === 0) report.seedFailed = true
     report.failures.push({ url: task.url, error })
-    options.log(`fail ${task.url}: ${error}`)
-    const { url, depth, parent } = task
+    options.log(`fail ${task.url}: ${brief(error)}`)
+    const { url, depth, parent, via = 'http' } = task
     await output.writePage(
-      blankRecord({ url, finalUrl: url, depth, parent, status, via: 'http', cached: false }, error),
+      blankRecord({ url, finalUrl: url, depth, parent, status, via, cached: false }, error),
     )
   }
 
@@ -65,16 +110,18 @@ export function pagePipeline(context: PipelineContext) {
   /**
    * Where a page landed, after the redirects HTTP or Chrome followed. A linked page that lands
    * on a --skip pattern or out of scope is not this crawl's to write, so the reason to skip it
-   * comes back. A seed's landing becomes the scope for its links, so the seed comes back.
+   * comes back. Else the seed comes back that judges its links. A start page's landing becomes
+   * that seed when it left the typed scope, or only added a slash: `/docs` that lands on `/docs/`
+   * means that folder.
    */
-  const landing = (
-    task: PageTask,
-    finalUrl: string,
-    seed: string,
-  ): { skip: string } | { seed: string } => {
+  const landing = (task: PageTask, finalUrl: string): { skip: string } | { seed: string } => {
+    const { seed } = task
     if (finalUrl === task.url) return { seed }
     if (task.depth > 0 && skip(finalUrl)) return { skip: `redirected to skipped ${finalUrl}` }
-    if (inScope(finalUrl, seed, options.scope)) return { seed }
+    if (inScope(finalUrl, seed, options.scope)) {
+      const addedSlash = new URL(finalUrl).pathname === `${new URL(task.url).pathname}/`
+      return { seed: task.depth === 0 && addedSlash ? finalUrl : seed }
+    }
     if (task.depth > 0) return { skip: `redirected out of scope to ${finalUrl}` }
     // A signed-in profile is bound to the sites it logged in to, so its seed keeps its scope.
     if (options.profile) {
@@ -87,8 +134,14 @@ export function pagePipeline(context: PipelineContext) {
     return { seed: finalUrl }
   }
 
-  const saveLeaf = async (kind: LeafKind, response: FetchedResponse, context: LeafContext) => {
-    if (!frontier.admitLeaf(response.url, response.body.byteLength)) return
+  /** Saves an image or file, and says whether --max-files and --max-bytes had room for it. */
+  const saveLeaf = async (
+    kind: LeafKind,
+    response: FetchedResponse,
+    context: LeafContext,
+  ): Promise<boolean> => {
+    const bytes = response.body.byteLength
+    if (!frontier.admitLeaf(response.url, bytes)) return false
     if (kind === 'images') {
       await output.writeImage(response, context)
       report.images++
@@ -96,6 +149,24 @@ export function pagePipeline(context: PipelineContext) {
       await output.writeFile(kind, response, context)
       report.files++
     }
+    if (response.truncated) {
+      options.log(
+        `note ${response.url}: larger than ${bytes} bytes; only the first ${bytes} were saved`,
+      )
+    }
+    return true
+  }
+
+  /** The file a page's address held. A start page that is a file and is not saved fails the run. */
+  const savePageFile = async (task: PageTask, kind: LeafKind, response: FetchedResponse) => {
+    const saved = await saveLeaf(kind, response, { page: task.parent ?? task.url })
+    if (!saved && task.depth === 0) report.seedFailed = true
+  }
+
+  /** A page's address held a file of a kind that --exclude leaves out. */
+  const skipExcluded = (task: PageTask, kind: Kind) => {
+    report.skip(task.url, `excluded ${kind}`)
+    if (task.depth === 0) report.seedFailed = true
   }
 
   const saveScreenshots = async (page: string, shots: Screenshot[]) => {
@@ -121,6 +192,17 @@ export function pagePipeline(context: PipelineContext) {
     }
   }
 
+  /** Why a page may not be followed to `to`. Start pages are never matched, so neither are theirs. */
+  const refusedStep = (task: PageTask) => (to: string) => {
+    if (task.depth === 0) return null
+    return skip(to) ? `redirected to skipped ${to}` : options.browser ? outsideProfile(to) : null
+  }
+
+  const excluded = (contentType: string) => {
+    const kind = kindOfContentType(contentType)
+    return kind !== 'page' && options.exclude.has(kind)
+  }
+
   async function runLeaf(task: LeafTask) {
     let outcome: FetchOutcome
     try {
@@ -131,14 +213,17 @@ export function pagePipeline(context: PipelineContext) {
       }
       // In a browser run the download rides Chrome too; with --http it goes over HTTP.
       const fetchLeaf = options.browser ? fetcher.download.bind(fetcher) : fetcher.get.bind(fetcher)
-      outcome = await fetchLeaf(task.url, {
-        maxBytes: options.maxFileBytes,
-        shouldAbort: (contentType) => {
-          const kind = leafKind(contentType, task.kind)
-          return kind === 'page' || options.exclude.has(kind)
-        },
-        redirect: (to) => (skip(to) ? `redirected to skipped ${to}` : null),
-      })
+      const refused = (to: string) => (skip(to) ? `redirected to skipped ${to}` : null)
+      outcome = await follow(task.url, refused, (redirect) =>
+        fetchLeaf(task.url, {
+          maxBytes: options.maxFileBytes,
+          shouldAbort: (contentType) => {
+            const kind = leafKind(contentType, task.kind)
+            return kind === 'page' || options.exclude.has(kind)
+          },
+          redirect,
+        }),
+      )
     } finally {
       frontier.leafFetched()
     }
@@ -176,18 +261,35 @@ export function pagePipeline(context: PipelineContext) {
 
     // A start page that names a file by extension is a download, not a page to render.
     if ((options.browser || renderMemory.has(host)) && kindOfUrl(task.url) === 'page') {
-      const outcome = await fetcher.render(task.url, {
-        screenshots: options.screenshots,
-        maxBytes: options.maxPageBytes,
-      })
+      task.via = 'browser'
+      const outcome = await follow(task.url, refusedStep(task), (redirect) =>
+        fetcher.render(task.url, {
+          screenshots: options.screenshots,
+          maxBytes: options.maxPageBytes,
+          file: { maxBytes: options.maxFileBytes, shouldAbort: excluded },
+          redirect,
+        }),
+      )
       if (outcome.type !== 'ok') return notOk(task, outcome)
+      const { file } = outcome.result
+      if (file) {
+        const contentType = file.headers['content-type'] ?? ''
+        // An attachment of a page type is a file too: its site says to save it, not to show it.
+        const type = kindOfContentType(contentType)
+        const kind = type === 'page' ? 'files' : type
+        if (options.exclude.has(kind)) return skipExcluded(task, kind)
+        finalUrl = normalizeUrl(outcome.result.finalUrl) ?? task.url
+        const response = { ...file, url: task.url, finalUrl, contentType, cached: false }
+        const whole = { ...response, truncated: file.truncated === true, aborted: false }
+        return savePageFile(task, kind, whole)
+      }
       ;({ html, status } = outcome.result)
       finalUrl = normalizeUrl(outcome.result.finalUrl) ?? task.url
       shots = outcome.result.screenshots
       notes = outcome.result.notes ?? []
       via = 'browser'
       if (status >= 400) return fail(task, status, `HTTP ${status}`)
-      const landed = landing(task, finalUrl, seed)
+      const landed = landing(task, finalUrl)
       if ('skip' in landed) {
         report.skip(task.url, landed.skip)
         return
@@ -196,15 +298,16 @@ export function pagePipeline(context: PipelineContext) {
     } else {
       // A file-named start page in a browser run downloads through Chrome, as a leaf does.
       const fetchPage = options.browser ? fetcher.download.bind(fetcher) : fetcher.get.bind(fetcher)
-      const outcome = await fetchPage(task.url, {
-        maxBytes: options.maxPageBytes,
-        shouldAbort: (contentType) => {
-          const kind = kindOfContentType(contentType)
-          return kind !== 'page' && options.exclude.has(kind)
-        },
-        // Seeds are never matched against --skip, so neither are their redirects.
-        redirect: (to) => (task.depth > 0 && skip(to) ? `redirected to skipped ${to}` : null),
-      })
+      task.via = options.browser ? 'browser' : 'http'
+      const { maxPageBytes, maxFileBytes } = options
+      const outcome = await follow(task.url, refusedStep(task), (redirect) =>
+        fetchPage(task.url, {
+          // Only the answer says whether this is a page or a file, and each has its own limit.
+          maxBytes: (type) => (kindOfContentType(type) === 'page' ? maxPageBytes : maxFileBytes),
+          shouldAbort: excluded,
+          redirect,
+        }),
+      )
       if (outcome.type !== 'ok') return notOk(task, outcome)
       const response = outcome.response
       finalUrl = normalizeUrl(response.finalUrl) ?? task.url
@@ -212,15 +315,9 @@ export function pagePipeline(context: PipelineContext) {
       cached = response.cached
       if (status >= 400) return fail(task, status, `HTTP ${status}`)
       const kind = kindOfContentType(response.contentType)
-      if (response.aborted) {
-        report.skip(task.url, `excluded ${kind}`)
-        return
-      }
-      if (kind !== 'page') {
-        await saveLeaf(kind, response, { page: task.parent ?? task.url })
-        return
-      }
-      const landed = landing(task, finalUrl, seed)
+      if (response.aborted) return skipExcluded(task, kind)
+      if (kind !== 'page') return savePageFile(task, kind, response)
+      const landed = landing(task, finalUrl)
       if ('skip' in landed) {
         report.skip(task.url, landed.skip)
         return
@@ -228,8 +325,9 @@ export function pagePipeline(context: PipelineContext) {
       seed = landed.seed
       html = decodeHtml(response.body, response.contentType)
       if (response.truncated) {
-        const max = options.maxPageBytes
-        notes = [`Page body was over ${max} bytes; only the first ${max} were kept.`]
+        notes = [
+          `Page body was over ${maxPageBytes} bytes; only the first ${maxPageBytes} were kept.`,
+        ]
       }
     }
 
@@ -242,24 +340,31 @@ export function pagePipeline(context: PipelineContext) {
 
     let extracted: Extracted = await extractDocument(html, finalUrl)
     if (via === 'http' && looksLikeAppShell(html, extracted.text.length)) {
-      const outcome = await fetcher.render(task.url, {
-        screenshots: options.screenshots,
-        maxBytes: options.maxPageBytes,
-      })
+      const outcome = await follow(task.url, refusedStep(task), (redirect) =>
+        fetcher.render(task.url, {
+          screenshots: options.screenshots,
+          maxBytes: options.maxPageBytes,
+          redirect,
+        }),
+      )
       // An error page from the browser is no better than the shell: keep the HTTP page, and
       // do not remember the host as one that needs rendering.
       if (outcome.type === 'ok' && outcome.result.status < 400) {
         await renderMemory.add(host)
-        finalUrl = normalizeUrl(outcome.result.finalUrl) ?? task.url
-        const landed = landing(task, finalUrl, seed)
-        if ('skip' in landed) {
-          report.skip(task.url, landed.skip)
-          return
+        const rendered = normalizeUrl(outcome.result.finalUrl) ?? task.url
+        if (rendered !== finalUrl) {
+          finalUrl = rendered
+          const landed = landing(task, finalUrl)
+          if ('skip' in landed) {
+            report.skip(task.url, landed.skip)
+            return
+          }
+          seed = landed.seed
         }
-        seed = landed.seed
         shots = outcome.result.screenshots
         notes = outcome.result.notes ?? []
         via = 'browser'
+        task.via = via
         cached = false
         extracted = await extractDocument(outcome.result.html, finalUrl)
       } else {
@@ -270,21 +375,34 @@ export function pagePipeline(context: PipelineContext) {
             : outcome.type === 'failed'
               ? outcome.error
               : outcome.reason
-        options.log(`note ${task.url}: looks like an app shell, render failed: ${why}`)
+        options.log(`note ${task.url}: looks like an app shell, render failed: ${brief(why)}`)
       }
     }
 
     // A redirect can lead back to a page this run already wrote. An address or same-host
-    // rel=canonical shared with a written page makes a duplicate only when the text matches too.
+    // rel=canonical shared with a written page makes a duplicate only when the text and pictures
+    // match too: the pages of a gallery can differ in nothing but their pictures. A site that puts a
+    // session number in every path would then give new pages without end, so a picture in the page's
+    // own folder or below it also matches by the rest of its address. A picture outside that folder,
+    // or one with a new number in its own address, does not: --max-pages ends such a crawl.
     const canonical = extracted.canonical
-    const textHash = createHash('sha256').update(extracted.text).digest('hex')
+    const folder = new URL('.', finalUrl).href
+    const pictures = extracted.images.map((image) => image.src)
+    const besidePage = pictures.map((src) =>
+      src.startsWith(folder) ? src.slice(folder.length) : src,
+    )
+    const contentHashes = [pictures, besidePage].map((addresses) =>
+      createHash('sha256')
+        .update(JSON.stringify([extracted.text, addresses]))
+        .digest('hex'),
+    )
     const ownCanonical = canonical && hostOf(canonical) === hostOf(finalUrl) ? canonical : ''
     const keys = [task.url, finalUrl, ownCanonical].filter(Boolean)
-    if (frontier.isDuplicate(finalUrl, keys, textHash)) {
+    if (contentHashes.some((hash) => frontier.isDuplicate(finalUrl, keys, hash))) {
       report.skip(task.url, 'duplicate of a page already written')
       return
     }
-    frontier.markWritten(task.url, finalUrl, keys, textHash)
+    for (const hash of contentHashes) frontier.markWritten(task.url, finalUrl, keys, hash)
     task.recorded = true
 
     const tables = output.addTables(finalUrl, extracted.tables)
@@ -314,10 +432,11 @@ export function pagePipeline(context: PipelineContext) {
     for (const link of extracted.links) {
       if (skip(link.url)) continue
       const kind = kindOfUrl(link.url)
-      if (kind === 'page') {
-        if (inScope(link.url, seed, options.scope)) {
-          frontier.enqueuePage(link.url, task.depth + 1, finalUrl, seed)
-        }
+      if (kind === 'page' && !inScope(link.url, seed, options.scope)) continue
+      if (link.nofollow) {
+        if (kind === 'page' || !options.exclude.has(kind)) frontier.noteNofollow(link.url)
+      } else if (kind === 'page') {
+        frontier.enqueuePage(link.url, task.depth + 1, finalUrl, seed)
       } else {
         frontier.enqueueLeaf(link.url, kind, { page: finalUrl, linkText: link.text })
       }

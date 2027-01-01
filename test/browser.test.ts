@@ -122,11 +122,14 @@ describe.skipIf(!chrome)('Chrome', () => {
         '/robots.txt',
       ])
 
-      // A redirected file from the cache asks only for the robots.txt of the site it landed on.
+      // The profile's own site chose where this file is, so nothing of it comes from the cache.
       const before = other.requests.length
       const again = { ...settings, seeds: [new URL('/moved', seed).href] }
       expect(await crawl(await options(again))).toMatchObject({ pages: 1, files: 1 })
-      expect(other.requests.slice(before).map((request) => request.path)).toEqual(['/robots.txt'])
+      expect(other.requests.slice(before).map((request) => request.path)).toEqual([
+        '/robots.txt',
+        '/data/table.csv?hop=1',
+      ])
       expect(other.requests.map((request) => request.cookie).filter(Boolean)).toEqual([])
       // One browser for the sites, and a bot check that refuses the trawl token is not tripped.
       expect(new Set(other.requests.map((request) => request.userAgent))).toEqual(agents)
@@ -281,12 +284,12 @@ describe.skipIf(!chrome)('Chrome', () => {
     const base = `http://127.0.0.1:${port}`
     const renderer = await openRenderer({ profile: null, headless: true, timeoutMs: 10_000 })
     try {
-      const redirect = await renderer.fetchBytes(`${base}/hop`)
+      const redirect = await renderer.fetchBytes(`${base}/hop`, { maxBytes: 1_000 })
       expect(redirect.status).toBe(302)
       expect(redirect.headers.location).toBe('/landed')
       expect(redirect.body.byteLength).toBe(0)
 
-      const pdf = await renderer.fetchBytes(`${base}/report.pdf`)
+      const pdf = await renderer.fetchBytes(`${base}/report.pdf`, { maxBytes: 1_000 })
       expect(pdf.status).toBe(200)
       expect(pdf.headers['content-type']).toBe('application/pdf')
       expect(pdf.body.toString('utf8')).toBe('%PDF-1.4 body')
@@ -313,9 +316,9 @@ describe.skipIf(!chrome)('Chrome', () => {
     const renderer = await openRenderer({ profile: null, headless: true, timeoutMs: 1_000 })
     const started = Date.now()
     try {
-      await expect(renderer.fetchBytes(`http://127.0.0.1:${port}/file.pdf`)).rejects.toThrow(
-        /Timeout 1000ms/,
-      )
+      await expect(
+        renderer.fetchBytes(`http://127.0.0.1:${port}/file.pdf`, { maxBytes: 1_000 }),
+      ).rejects.toThrow(/Timeout 1000ms/)
       expect(Date.now() - started).toBeLessThan(10_000)
     } finally {
       await renderer.close()

@@ -27,7 +27,7 @@ You need Node 24, and Google Chrome unless you pass `--http`.
 
 - **Node 24** runs trawl. `npm install` gives you the built program.
 - **Google Chrome** renders pages. `--http` fetches pages without Chrome.
-- **`pdftotext`** reads the text of a PDF. A crawl still saves the PDF when it is missing.
+- **`pdftotext`** reads the text of a PDF. A crawl still saves the PDF when it is missing, and says so.
 - **`tesseract`** reads text in images. It is optional.
 - **Apple Vision** reads text in images on macOS only, when you pass `--ocr`.
 
@@ -86,12 +86,15 @@ jq -r '"\(.file)\t\(.alt // "")\t\(.page)"' images.jsonl
 | exit `1`, no pages | a start page failed or was refused | `jq .skipped,.failures run.json` |
 | `host stopped: …` | a bot check, or a `Retry-After` or `Crawl-delay` over 2 minutes | trawl stops there by design; try another day |
 | `disallowed by robots.txt` | the site asks crawlers to stay out | `--ignore-robots` is for sites you own or may crawl |
+| `the site marked the link nofollow` | the site asks crawlers not to follow that link | start a crawl at that page if you want it |
 | `private address (…)` | a public page pointed at your machine or network | `--allow-private` if you meant it |
 | `capped` or `leafCapped` set | a limit was reached | raise `--max-pages`, `--max-files` or `--max-bytes` |
 | thin or empty text with `--http` | the page builds itself in JavaScript | drop `--http` (Chrome is the default) |
 | exit `2` | a usage error, caught before any request | the message names it |
 
 Ctrl-C once lets requests in flight finish and writes `run.json` (exit `130`); twice quits now.
+Closing the terminal or a time limit such as `timeout` stops a run like one Ctrl-C.
+`trawl extract` stops in the same way, after the file it is reading.
 
 ## Crawl
 
@@ -107,7 +110,7 @@ trawl https://example.com --level 1 --exclude files,images --skip '/tag/*'
 | `-x, --exclude <kinds>` | skip `files` (pdf, Office, archives), `data` (csv, json, xlsx…), `images`, `media` | `media` |
 | `--skip <glob>` | leave out matching URLs; `*` matches anything, repeatable | — |
 | `--scope <host\|domain\|path>` | which links count as the same site | `host` |
-| `--max-pages <n>` | stop adding pages after this many | `500` |
+| `--max-pages <n>` | stop adding pages after this many; of links that differ only in their query, 25 per path are followed | `500` |
 | `--max-files <n>` | save at most this many images and files, chart screenshots included | `2000` |
 | `--max-bytes <size>` | save at most this much in images and files, e.g. `500MB` | `2GB` |
 | `--browser` | render every page in Chrome | on |
@@ -122,10 +125,11 @@ trawl https://example.com --level 1 --exclude files,images --skip '/tag/*'
 | `--ocr` | read the text in images and chart screenshots afterwards, on this machine | off |
 | `--user-agent <ua>` | the `User-Agent` to send, in Chrome and over HTTP | `trawl/<version> (+https://github.com/mjeightyfive/trawl)` with `--http`; Chrome's own plus that token, except with `--profile` |
 | `--timeout <ms>` | per-request timeout, at least `1000` | `30000` |
-| `-o, --out <dir>` | output directory | `./trawl-out/<host>-<time>` |
+| `-o, --out <dir>` | output directory; one that already holds a run, or a file or folder that a run writes, is refused | `./trawl-out/<host>-<time>` |
 
 `--exclude files` keeps CSVs and spreadsheets, because those are analysis input. A glob that
-starts with a scheme matches the whole URL; any other matches the path and query.
+starts with a scheme matches the whole URL; any other matches the path and query as the page wrote
+them. Letters such as `é` can be typed as they are.
 `--max-bytes` takes a number of bytes or a size such as `500MB`, `1.5G` or `2GB`, in binary
 units, so `1GB` is 1024 MB.
 
@@ -158,17 +162,18 @@ The fields of each file:
 - **`pages.jsonl`**: `url`, `finalUrl`, `depth`, `parent`, `status`, `via` (`http`, `browser`
   or `file`), `cached`, `fetchedAt`, `file` (the page's Markdown, or `null`), `title`,
   `description`, `lang`, `author`, `published`, `modified`, `canonical`, `wordCount`, `text`,
-  `markdown`, `links` (`url` and `text`), `images` (`src` and `alt`; join to `images.jsonl` on
-  `src`), `tables` (the `csv` each table went to and its `rows`), `jsonld`, `meta`, `notes`,
+  `markdown`, `links` (`url` and `text`, and `nofollow` where the site marked the link so),
+  `images` (`src` and `alt`; join to `images.jsonl` on `src`), `tables` (the `csv` each table went
+  to and its `rows`), `jsonld`, `meta`, `notes`,
   `paywalled` (the `section` and `label` of every row a paywall locked; its values are never
   extracted) and `error`. A page that failed still has a row, with its `error` and nothing extracted.
-- **`images.jsonl`**: `src`, `file`, `contentType`, `bytes`, `page`, and what the page says
-  about the image where it says it: `alt`, `title`, `caption`, `headings`, `context`,
-  `linkText`.
+- **`images.jsonl`**: `src`, `file`, `contentType`, `bytes`, `truncated` (the image was larger
+  than 50 MB and is cut short), `page`, and what the page says about the image where it says it:
+  `alt`, `title`, `caption`, `headings`, `context`, `linkText`.
 - **`files.jsonl`**: `url`, `file`, `kind` (`files`, `data` or `media`), `contentType`,
   `bytes`, `truncated` (the file was larger than 50 MB and is cut short), the same context
   fields as an image, and for a PDF either `text` (from `pdftotext`, when it is installed) or
-  `textError` (why `pdftotext` gave none, such as taking over a minute).
+  `textError` (why there is none: `pdftotext` is not installed, or it took over a minute, say).
 - **`quarantine: false`** on an `images.jsonl` or `files.jsonl` row: on macOS every download
   gets the `com.apple.quarantine` flag, as a browser's downloads do, so Gatekeeper checks the
   file before it opens. `false` means setting the flag failed; the file is still saved.
@@ -190,25 +195,28 @@ The fields of each file:
   `counts` (`pages`, `failed`, `images`,
   `files`, `tableRows`, `skipped`), `capped` (`--max-pages` left pages out), `leafCapped`
   (`"--max-files"` or `"--max-bytes"` when that limit stopped saving, else `null`),
-  `interrupted` (the run was stopped with Ctrl-C), `blockedHosts` (each `host`, `reason` and
+  `interrupted` (the run was stopped with Ctrl-C or by the system), `blockedHosts` (each `host`, `reason` and
   `url`), `skipped` (each `url` and `reason`), `failures` (each `url` and `error`), and
   `writeErrors` (each `file` and `error`), which appears only when writing an output file
   failed.
 
 ## How it behaves
 
-- **Polite.** With `--http`, requests send
-  `trawl/<version> (+https://github.com/mjeightyfive/trawl)`, where `<version>` is this
-  package's version. In Chrome, that same token is added to the end of Chrome's own
-  User-Agent, so a site log shows the browser and trawl. A run with `--profile` leaves
-  Chrome's own User-Agent unchanged. `--user-agent` replaces either string. It honours robots.txt,
-  `Crawl-delay` and `Retry-After` and keeps two requests per host in flight a second apart.
-  A host that asks for a wait longer than two minutes, in `Retry-After` or `Crawl-delay`, is
-  stopped for the run and listed in `run.json`.
+- **Polite.** With `--http`, requests send `trawl/<version>
+  (+https://github.com/mjeightyfive/trawl)`, where `<version>` is this package's version. In Chrome,
+  that same token is added to the end of Chrome's own User-Agent, so a site log shows the browser
+  and trawl. A run with `--profile` leaves Chrome's own User-Agent unchanged. `--user-agent`
+  replaces either string. It honours robots.txt, `Crawl-delay` and `Retry-After` and keeps two
+  requests per host in flight a second apart. When a page redirects, or a script moves it on, trawl
+  checks the next address in the same way before it asks for it. A host that asks for a wait longer
+  than two minutes, in `Retry-After` or `Crawl-delay`, is stopped for the run and listed in
+  `run.json`.
 - **Caches what it fetched whole.** Complete `200` HTTP responses are cached in
   `~/Library/Caches/trawl` (see [Environment](#environment) for other systems), so a second run
   asks the site only whether robots.txt has changed. Pages rendered in Chrome are fetched again
-  on each run. `--refresh` revalidates cached pages, and
+  on each run. A file downloaded with a profile's sign-in is never cached. When a download breaks
+  off, trawl tries again and then lists it under `skipped`. It can see that only when the site
+  says how long the file is, uncompressed. `--refresh` revalidates cached pages, and
   `--no-cache` neither reads nor writes the cache. The cache is kept under 5 GB, oldest
   responses first; set `TRAWL_CACHE_MAX_BYTES` (such as `10GB`) to change that.
 - **Stops at a challenge.** A host that answers with a bot check (Cloudflare, Vercel,
@@ -218,10 +226,16 @@ The fields of each file:
   pages are on: a public site cannot send trawl to `localhost`, your router or a cloud
   metadata address, while a crawl of your own local or LAN site still works. A refused URL is
   listed in `run.json` with the reason `private address (loopback)`, `(private)` or
-  `(link-local)`. `--allow-private` turns the check off.
+  `(link-local)`. `--allow-private` turns the check off. In Chrome, trawl also turns off the
+  setting "Preload pages", in a saved profile too, because pages loaded ahead of time pass by the
+  check. Some requests still get through, such as those of a shared worker, a WebSocket that a
+  worker opens, and a redirect inside a frame from another site.
 - **Renders in Chrome.** Every page renders in Chrome, unless `--http` is passed. With
   `--http`, a page is fetched over HTTP and only an empty app shell goes to Chrome, and its
-  host is remembered so later `--http` runs go straight there.
+  host is remembered so later `--http` runs go straight there. A page cannot start a download
+  there. trawl closes a tab that a page opens, and refuses its requests as soon as it sees the
+  tab. A page that is not read within two and a half minutes of loading is recorded as failed,
+  and a Chrome that crashes is started again for the pages that are left.
 
 ## Free to run
 
@@ -335,18 +349,22 @@ in that profile. `--profile <name>` names the profile; `login` uses `default` wh
 out.
 
 A profile is for the sites you signed in to with it. `login` records each site's origin in the
-profile's `trawl.json`, and a crawl with `--profile` stops with exit 2, naming the profile's
-sites, when a start page is on any other origin. A linked page on another origin, which
-`--scope domain` can reach, is left out and listed in `run.json`'s `skipped`. An image or file on
-another origin is downloaded in a second Chrome without your sign-in, so one that needs it is
-missed. Run `login` again with the same `--profile` to add a site, or pass `--profile-any-site`
-to use the profile anyway. Add `--refresh` then, because the cache may hold what that site
-answered without the sign-in. A profile made before trawl recorded sites has none yet, so sign
-in with it once more.
+profile's `trawl.json` once its page has opened, and a crawl with `--profile` stops with exit 2,
+naming the profile's sites,
+when a start page is on any other origin. A linked page on another origin, which `--scope domain`
+can reach, is left out and listed in `run.json`'s `skipped`. The same holds for a link that
+redirects to another origin. A start page that ends on one is loaded there without your sign-in. An
+image or file on another origin is downloaded in a second Chrome without your sign-in, so one that
+needs it is missed. Run `login` again with the same `--profile` to add a site, or pass
+`--profile-any-site` to use the profile anyway. A profile made before trawl recorded sites has none
+yet, so sign in with it once more.
 
-With a profile, trawl does not follow links matching `*logout*`, `*signout*`, `*/delete*` or
-`*/unsubscribe*`, on top of your `--skip`, so a crawl does not sign you out or act as you. Pages
-rendered in Chrome cannot install service workers.
+With a profile, trawl does not follow links that look like an action, on top of your `--skip`, so a
+crawl does not sign you out or act as you. Those are links with `logout` or `signout` anywhere, and
+links where `logoff`, `log-out`, `log-off`, `signoff`, `sign-out`, `sign-off`, `delete` or
+`unsubscribe` comes right after a `/`, `?`, `&` or `=`. `_` counts as `-`, upper case as lower case,
+and a code such as `%6F` or `%2F` as its character. The exact patterns are under `options.skip` in
+`run.json`. Pages rendered in Chrome cannot install service workers.
 
 ## Pages you saved yourself
 
@@ -360,7 +378,8 @@ and reads the original address from the file. `--url <url>` gives the address wh
 file does not record it, and then a file without an `.html` extension is read too. The output
 goes to `-o, --out <dir>`, else `./trawl-out/extract-<time>`: pages, `pages.jsonl` and tables
 as a crawl writes them, and a `run.json` that lists each file with its address, the counts and
-the files that failed. One file that cannot be read does not stop the rest.
+the files that failed. One file that cannot be read does not stop the rest. When the run was
+stopped, `interrupted` is `true` and `skipped` lists the files it left out.
 
 ## Text in images
 
@@ -382,7 +401,9 @@ series.
   `auto`, falls back to tesseract when Vision cannot run.
 - `--limit <n>` reads at most that many images in one run; a later run reads the rest.
 - Results are cached by image, so nothing is read twice. Text a thumbnail draws a few pixels
-  high is beyond any OCR; trawl takes the largest size the page offers in `srcset`.
+  high is beyond any OCR; trawl takes the largest file of the first set that the page offers for a
+  screen 1280 pixels wide or wider. OCR cannot read AVIF, so a PNG, JPEG or WebP file for the same
+  screens wins over it when it is nearly as wide, or when the page states no width for either.
 
 ## Environment
 
@@ -398,11 +419,12 @@ series.
 | Code | When |
 |---|---|
 | `0` | the run finished, even if pages other than the start pages failed; `run.json` lists them |
-| `1` | a start page failed or was skipped (by robots.txt or a challenge, say); `--ocr` failed after the crawl; `trawl extract` could not read one of its files; `trawl ocr` failed |
-| `2` | a usage error, found before any request: an unknown option or a bad value, a start page or `login` URL that is not http(s), an unreadable `TRAWL_CACHE_MAX_BYTES`, a bad `--profile` name or a start page outside the profile's sites, `--ocr` or `trawl ocr` with no OCR engine installed (or not the one `--engine` names), a `trawl ocr` folder that does not exist, or a `trawl extract` path that does not exist or holds no HTML files |
-| `130` | stopped with Ctrl-C: the first press lets requests in flight finish and writes `run.json`, a second quits at once |
+| `1` | a start page failed or was skipped (by robots.txt or a challenge, say); `--ocr` failed after the crawl; `trawl extract` could not read one of its files; `run.json` could not be written; `trawl ocr` failed; `trawl login` could not open Chrome or the page |
+| `2` | a usage error, found before any request: an unknown option or a bad value, a start page or `login` URL that is not http(s), an unreadable `TRAWL_CACHE_MAX_BYTES`, a bad `--profile` name or a start page outside the profile's sites, an output folder that already holds a run or anything a run writes, or that cannot be made, a crawl option before a command's name, `--url` that is not http(s) or is given for several files, `--ocr` or `trawl ocr` with no OCR engine installed (or not the one `--engine` names), a `trawl ocr` folder that does not exist, or a `trawl extract` path that does not exist or holds no HTML files |
+| `130` | stopped with Ctrl-C, a closed terminal (SIGHUP) or a time limit (SIGTERM): requests in flight, or the file that `trawl extract` reads, finish and `run.json` is written; a second Ctrl-C quits at once |
 
-A start page that failed makes the run exit 1 even when it was then stopped with Ctrl-C.
+A start page that failed, or a file that `trawl extract` could not read, makes the run exit 1 even
+when it was then stopped with Ctrl-C.
 
 ## Development
 

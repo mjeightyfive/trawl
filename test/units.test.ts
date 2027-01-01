@@ -8,7 +8,7 @@ import { type FetchedResponse, parseRetryAfter } from '../src/fetch-http.ts'
 import { challengeText, isPermanentError } from '../src/fetcher.ts'
 import { HostQueue } from '../src/hosts.ts'
 import { Output, urlToPath } from '../src/output.ts'
-import { profileRefusal, profileSites, recordSite } from '../src/profiles.ts'
+import { profileRefusal, profileSites, recordSite, stopPreloading } from '../src/profiles.ts'
 import { robotsFrom } from '../src/robots.ts'
 import type { PageRecord } from '../src/types.ts'
 import {
@@ -26,7 +26,7 @@ const pdftotext = available('pdftotext', hasBinary('pdftotext'))
 
 describe('normalizeUrl', () => {
   it.each([
-    ['https://Example.com/a?b=2&a=1#top', 'https://example.com/a?a=1&b=2'],
+    ['https://Example.com/a?b=2&a=1#top', 'https://example.com/a?b=2&a=1'],
     ['https://example.com/a?utm_source=x&id=3&fbclid=y', 'https://example.com/a?id=3'],
     ['https://example.com:443/', 'https://example.com/'],
     ['mailto:a@example.com', null],
@@ -304,6 +304,38 @@ describe('detectChallenge', () => {
     expect(detectChallenge(200, {}, body)).toBeNull()
   })
 
+  it.each([
+    [
+      'the form widget script',
+      '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async></script>',
+    ],
+    ['a rendered form widget', '<input type="hidden" id="cf-chl-widget-a1b2c_response">'],
+  ])('treats a members-only page with %s as an ordinary 403', (_, widget) => {
+    const body = `<title>Members only</title>${widget}<h1>Please sign in</h1>`
+    expect(detectChallenge(403, {}, body)).toBeNull()
+  })
+
+  it('still knows a challenge page in another language by its own code', () => {
+    const body =
+      '<title>Einen Moment…</title><script src="https://challenges.cloudflare.com/x"></script><script>window._cf_chl_opt={cType:"managed"}</script>'
+    expect(detectChallenge(403, {}, body)).toBe('Cloudflare challenge')
+  })
+
+  it('knows an older challenge page by its form, also beside a widget', () => {
+    const form = '<form class="cf-chl-bypass"></form>'
+    expect(detectChallenge(403, {}, form)).toBe('Cloudflare challenge')
+    const widget = '<input id="cf-chl-widget-a1b2c_response">'
+    expect(detectChallenge(403, {}, `${widget}${form}`)).toBe('Cloudflare challenge')
+  })
+
+  it.each([
+    ['Imperva challenge', '<script src="/_Incapsula_Resource?a=1"></script>'],
+    ['HUMAN challenge', '<div id="px-captcha"></div>'],
+    ['Akamai challenge', '<!-- ak_bmsc -->'],
+  ])('names the %s by its page', (reason, body) => {
+    expect(detectChallenge(403, {}, body)).toBe(reason)
+  })
+
   it('treats a plain rate limit as no challenge', () => {
     expect(detectChallenge(429, { 'retry-after': '5' }, 'Too many requests')).toBeNull()
   })
@@ -314,6 +346,8 @@ describe('looksLikeAppShell', () => {
     expect(looksLikeAppShell('<div id="root"></div>', 0)).toBe(true)
     expect(looksLikeAppShell('<div id="__next"></div>', 40)).toBe(true)
     expect(looksLikeAppShell('<noscript>Please enable JavaScript</noscript>', 10)).toBe(true)
+    const styled = '<noscript class="notice">Please enable JavaScript</noscript>'
+    expect(looksLikeAppShell(styled, 10)).toBe(true)
   })
 
   it('leaves pages with real text alone', () => {
@@ -328,6 +362,10 @@ describe('robotsFrom', () => {
     expect(robotsFrom('https://e.com', 503, '').isAllowed('https://e.com/a')).toBe(false)
     expect(robotsFrom('https://e.com', null, '').isAllowed('https://e.com/a')).toBe(false)
     expect(robotsFrom('https://e.com', 0, '').isAllowed('https://e.com/a')).toBe(false)
+  })
+
+  it('allows nothing when the server says it is too busy to answer', () => {
+    expect(robotsFrom('https://e.com', 429, '').isAllowed('https://e.com/a')).toBe(false)
   })
 
   it('follows rules for its own token and for *', () => {
@@ -760,5 +798,62 @@ describe('profile sites', () => {
     await mkdir(join(dir, 'old'))
     await writeFile(join(dir, 'old', 'trawl.json'), 'not json')
     expect(await profileSites('old')).toEqual([])
+  })
+
+  it('turns preloading off in Chrome and keeps every other setting', async () => {
+    const dir = await tempDir()
+    const saved = async () =>
+      JSON.parse(await readFile(join(dir, 'Default', 'Preferences'), 'utf8'))
+    await stopPreloading(dir)
+    expect(await saved()).toEqual({ net: { network_prediction_options: 2 } })
+    const own = { profile: { name: 'Work' }, net: { network_prediction_options: 0, other: 1 } }
+    await writeFile(join(dir, 'Default', 'Preferences'), JSON.stringify(own))
+    await stopPreloading(dir)
+    expect(await saved()).toEqual({ ...own, net: { network_prediction_options: 2, other: 1 } })
+    expect(await readdir(join(dir, 'Default'))).toEqual(['Preferences'])
+    await writeFile(join(dir, 'Default', 'Preferences'), '{"half')
+    await stopPreloading(dir)
+    expect(await saved()).toEqual({ net: { network_prediction_options: 2 } })
+    expect(await readFile(join(dir, 'Default', 'Preferences.bad'), 'utf8')).toBe('{"half')
+  })
+
+  it('turns preloading off for every Chrome user in the profile', async () => {
+    const dir = await tempDir()
+    const own = { profile: { name: 'Second' }, net: { other: 1 } }
+    await mkdir(join(dir, 'Profile 1'))
+    await writeFile(join(dir, 'Profile 1', 'Preferences'), JSON.stringify(own))
+    await mkdir(join(dir, 'ShaderCache'))
+    await stopPreloading(dir)
+    const saved = async (user: string) =>
+      JSON.parse(await readFile(join(dir, user, 'Preferences'), 'utf8'))
+    expect(await saved('Default')).toEqual({ net: { network_prediction_options: 2 } })
+    expect(await saved('Profile 1')).toEqual({
+      ...own,
+      net: { other: 1, network_prediction_options: 2 },
+    })
+    expect(await readdir(join(dir, 'ShaderCache'))).toEqual([])
+  })
+
+  it.each(['null', '3', '"text"', '[1]'])(
+    'puts a settings file aside that holds only %s',
+    async (content) => {
+      const dir = await tempDir()
+      const path = join(dir, 'Default', 'Preferences')
+      await mkdir(join(dir, 'Default'))
+      await writeFile(path, content)
+      await stopPreloading(dir)
+      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+        net: { network_prediction_options: 2 },
+      })
+      expect(await readFile(`${path}.bad`, 'utf8')).toBe(content)
+    },
+  )
+
+  it('turns preloading off when several runs start at the same moment', async () => {
+    const dir = await tempDir()
+    await Promise.all(Array.from({ length: 8 }, () => stopPreloading(dir)))
+    const saved = await readFile(join(dir, 'Default', 'Preferences'), 'utf8')
+    expect(JSON.parse(saved)).toEqual({ net: { network_prediction_options: 2 } })
+    expect(await readdir(join(dir, 'Default'))).toEqual(['Preferences'])
   })
 })

@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TRAWL_USER_AGENT } from '../src/crawl.ts'
@@ -275,6 +276,66 @@ describe('trawl exit codes', () => {
     expect(code).toBe(1)
   })
 
+  it('says in one line that Chrome is missing, and signs a profile in to nothing', async () => {
+    const profiles = await tempDir()
+    const sites = join(profiles, 'work', 'trawl.json')
+    const env = {
+      TRAWL_CHROME: join(profiles, 'no-such-chrome'),
+      TRAWL_PROFILES_DIR: profiles,
+    }
+    const { code, stderr } = await trawl(
+      ['login', 'https://example.test/', '--profile', 'work'],
+      env,
+    )
+    expect(stderr).toMatch(/^Sign-in failed: Google Chrome was not found\. .*TRAWL_CHROME.*\n$/)
+    expect(code).toBe(1)
+    await expect(readFile(sites, 'utf8')).rejects.toThrow(/ENOENT/)
+    // A site from an earlier sign-in stays.
+    const before = JSON.stringify({ sites: ['https://other.test'] })
+    await writeFile(sites, before)
+    expect((await trawl(['login', 'https://example.test/', '--profile', 'work'], env)).code).toBe(1)
+    expect(await readFile(sites, 'utf8')).toBe(before)
+    // A crawl with a profile cannot go without Chrome, so nothing tells you to.
+    const crawled = await trawl(['https://other.test/', '--profile', 'work'], env)
+    expect(crawled.stderr).toMatch(/^fail .*: Google Chrome was not found\..*browser binary\.$/m)
+  })
+
+  it('says what Chrome itself said when it ended at once', async () => {
+    const dir = await tempDir()
+    const env = { TRAWL_CHROME: join(dir, 'chrome'), TRAWL_PROFILES_DIR: dir }
+    await writeFile(env.TRAWL_CHROME, '#!/bin/sh\necho "The profile is in use" >&2\nexit 21\n')
+    await chmod(env.TRAWL_CHROME, 0o755)
+    const { code, stderr } = await trawl(['login', 'https://example.test/'], env)
+    expect(stderr).toMatch(/^Sign-in failed: .* \(The profile is in use\)\n$/)
+    expect(code).toBe(1)
+  })
+
+  it('names --http when a crawl finds no Chrome, once for all pages', async () => {
+    const pages = [0, 1, 2].map((n) => `${site.url}/chain/${n}.html`)
+    const { code, stderr } = await trawl(pages, {
+      TRAWL_CHROME: join(await tempDir(), 'no-such-chrome'),
+    })
+    const fails = stderr.split('\n').filter((line) => line.startsWith('fail '))
+    expect(fails).toHaveLength(3)
+    expect(fails[0]).toMatch(/: Google Chrome was not found\. .*TRAWL_CHROME.*--http$/)
+    for (const line of fails.slice(1)) expect(line).toMatch(/: Google Chrome was not found$/)
+    expect(code).toBe(1)
+  })
+
+  it('says in one line that Chrome cannot start', async () => {
+    const dir = await tempDir()
+    const env = { TRAWL_CHROME: join(dir, 'chrome'), TRAWL_PROFILES_DIR: dir }
+    await writeFile(env.TRAWL_CHROME, 'not a program')
+    const login = await trawl(['login', 'https://example.test/'], env)
+    expect(login).toEqual({
+      code: 1,
+      stderr: expect.stringMatching(/^Sign-in failed: .*EACCES\n$/),
+    })
+    const { code, stderr } = await trawl([`${site.url}/chain/0.html`], env)
+    expect(stderr).toMatch(/^fail .*EACCES\n\n0 pages, 0 images, 0 files, 1 failed\nOutput: .*\n$/)
+    expect(code).toBe(1)
+  })
+
   it.each([
     ['after the paths', (dir: string, out: string) => ['extract', dir, '-o', out]],
     ['before the paths', (dir: string, out: string) => ['extract', '-o', out, dir]],
@@ -290,6 +351,35 @@ describe('trawl exit codes', () => {
     expect(code).toBe(0)
     const run = JSON.parse(await readFile(join(out, 'run.json'), 'utf8'))
     expect(run.counts.pages).toBe(1)
+  })
+
+  it('hands every line to a reader that starts late and reads slowly', async () => {
+    const dir = await tempDir()
+    const count = 300
+    // Long names, so the lines are more than a pipe holds while nobody reads.
+    const name = 'long-name-'.repeat(20)
+    for (let n = 0; n < count; n++) {
+      await writeFile(join(dir, `${name}${n}.html`), `<main><h1>${n}</h1><p>Text ${n}.</p></main>`)
+    }
+    const out = join(await tempDir(), 'out')
+    const child = spawn(process.execPath, [CLI, 'extract', dir, '-o', out], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    const closed = new Promise<number | null>((resolve) => child.on('close', resolve))
+    let stderr = ''
+    child.stderr.setEncoding('utf8')
+    for await (const chunk of child.stderr) {
+      // run.json is the last file written: after it the command only has lines to hand over.
+      if (stderr === '') {
+        await waitFor(() => existsSync(join(out, 'run.json')))
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      }
+      stderr += chunk
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(await closed).toBe(0)
+    expect(stderr.match(/^file /gm)).toHaveLength(count)
+    expect(stderr).toMatch(/Output: .+\n$/)
   })
 
   it('exits 2 on a crawl option given to trawl extract', async () => {

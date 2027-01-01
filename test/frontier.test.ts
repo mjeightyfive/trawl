@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Frontier, type FrontierOptions } from '../src/frontier.ts'
+import { Frontier, type FrontierOptions, type PageTask } from '../src/frontier.ts'
 
 const A = 'https://a.test'
 
@@ -47,7 +47,9 @@ describe('Frontier', () => {
     f.enqueueLeaf(`${A}/a.pdf`, 'files', { page: `${A}/` })
     f.enqueueLeaf(`${A}/a.pdf`, 'files', { page: `${A}/one` })
     expect(f.queued).toBe(3)
-    expect(f.next()).toEqual({ type: 'page', url: `${A}/`, depth: 0, parent: null, seed: `${A}/` })
+    const start: PageTask = { type: 'page', url: `${A}/`, depth: 0, parent: null, seed: `${A}/` }
+    expect(f.next()).toEqual(start)
+    f.pageDone(start)
     expect(f.next()).toEqual({
       type: 'page',
       url: `${A}/one`,
@@ -63,6 +65,32 @@ describe('Frontier', () => {
     })
     expect(f.next()).toBeUndefined()
     expect(skipped).toEqual([])
+  })
+
+  it('holds a page until every page nearer to the start is done, but no image or file', () => {
+    const { f } = frontier()
+    f.enqueuePage(`${A}/`, 0, null, `${A}/`)
+    f.enqueuePage(`${A}/other`, 0, null, `${A}/other`)
+    const [first, second] = [f.next(), f.next()] as [PageTask, PageTask]
+    link(f, '/one')
+    f.enqueueLeaf(`${A}/a.pdf`, 'files', { page: `${A}/` })
+    f.pageDone(first)
+    expect(drain(f)).toEqual([`files ${A}/a.pdf`])
+    f.pageDone(second)
+    expect(drain(f)).toEqual([`page ${A}/one`])
+  })
+
+  it('gives the slot of a page without a row to a waiting one nearer to the start', () => {
+    const { f } = frontier({ maxPages: 2 })
+    f.enqueuePage(`${A}/`, 0, null, `${A}/`)
+    const start = f.next() as PageTask
+    link(f, '/one')
+    f.enqueuePage(`${A}/late`, 0, null, `${A}/late`)
+    f.pageDone(start)
+    expect(drain(f)).toEqual([`page ${A}/late`])
+    f.pageDone({ ...start, url: `${A}/late`, recorded: true })
+    expect(drain(f)).toEqual([`page ${A}/one`])
+    expect(f.capped).toBe(false)
   })
 
   it('leaves out an excluded kind without recording it', () => {
@@ -191,5 +219,13 @@ describe('Frontier', () => {
     // Where a written page landed counts as seen, so a link to it is not queued.
     link(f, '/a2')
     expect(f.queued).toBe(0)
+  })
+
+  it('knows a written page by its address, whatever the order or spelling of its query', () => {
+    const { f } = frontier()
+    f.markWritten(`${A}/a`, `${A}/list?b=2&a=1`, [`${A}/c?b=2&a=1`], 'one')
+    expect(f.isWritten(`${A}/list?b=2&%61=1`)).toBe(true)
+    expect(f.isDuplicate(`${A}/b`, [`${A}/c?b=2&%61=1`], 'one')).toBe(true)
+    expect(f.isDuplicate(`${A}/b`, [`${A}/c?b=2&%61=1`], 'two')).toBe(false)
   })
 })

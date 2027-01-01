@@ -264,6 +264,24 @@ describe('trawl extract', () => {
     expect(markdown.replace(/fetched_at: ".*"/, 'fetched_at: "…"')).toMatchSnapshot()
   })
 
+  it('keeps a link marked nofollow with its mark, in the place and with the text it had without', async () => {
+    const path = join(await tempDir(), 'links.html')
+    const marked = (href: string) => `<a rel="ugc NoFollow" href="${href}">marked</a>`
+    const body = `${marked('/both')} ${marked('/only')} <a href="/plain">plain</a> <a href="/both">both</a> ${marked('/plain')}`
+    await writeFile(path, `<main><h1>Links</h1><p>${body}</p></main>`)
+    const outDir = await tempDir()
+    await extractFiles({ files: [path], outDir, url: 'https://e.com/', log: () => {} })
+    const [page] = await jsonl<PageRecord>(join(outDir, 'pages.jsonl'))
+    expect(page?.links).toEqual([
+      { url: 'https://e.com/only', text: 'marked', nofollow: true },
+      { url: 'https://e.com/plain', text: 'plain' },
+      { url: 'https://e.com/both', text: 'both' },
+    ])
+    // It follows no link at all, so it leaves none out.
+    const run = JSON.parse(await readFile(join(outDir, 'run.json'), 'utf8'))
+    expect(run.skipped).toEqual([])
+  })
+
   it('decodes a saved page by its meta charset, as a crawl does', async () => {
     const dir = await tempDir()
     const path = join(dir, 'kraeuter.html')
@@ -755,6 +773,14 @@ describe('extractImages', () => {
     expect(found.map((image) => image.src)).toEqual(['https://e.com/real.jpg'])
   })
 
+  it.each(['data-lazy-src', 'data-original'])(
+    'takes the picture in %s over the placeholder in src',
+    (name) => {
+      const found = images(`<p><img src="/wait.gif" ${name}="/real.png" alt="Chart"></p>`)
+      expect(found.map((image) => image.src)).toEqual(['https://e.com/real.png'])
+    },
+  )
+
   it('skips an unlabelled icon inside a button and keeps a labelled image inside a button', () => {
     const found = images(
       '<article>' +
@@ -764,6 +790,19 @@ describe('extractImages', () => {
         '</article>',
     )
     expect(found.map((image) => image.src)).toEqual(['https://e.com/chart.png'])
+  })
+})
+
+describe('<base href>', () => {
+  it('is where relative links and images start from', async () => {
+    const found = await extractDocument(
+      '<!doctype html><html><head><title>T</title><base href="/other/"></head><body><main><h1>T</h1>' +
+        '<p>A page that names another folder.</p><a href="next">next</a>' +
+        '<img src="chart.png" alt="Chart" width="400" height="300"></main></body></html>',
+      'https://e.com/dir/page',
+    )
+    expect(found.links.map((link) => link.url)).toEqual(['https://e.com/other/next'])
+    expect(found.images.map((image) => image.src)).toEqual(['https://e.com/other/chart.png'])
   })
 })
 

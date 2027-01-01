@@ -6,7 +6,7 @@ import { closeExtraction } from './extract/document.ts'
 import { Fetcher } from './fetcher.ts'
 import { Frontier, type LeafLimit } from './frontier.ts'
 import { Hosts, RenderMemory } from './hosts.ts'
-import { Output } from './output.ts'
+import { logLost, NO_PDFTOTEXT, Output } from './output.ts'
 import { pagePipeline } from './pipeline.ts'
 import { profileRefusal, profileSites } from './profiles.ts'
 import type { Renderer } from './renderer.ts'
@@ -25,8 +25,22 @@ export const VERSION = (
 /** Sent on `--http`, and added to the end of Chrome's own User-Agent unless `--profile` is set. */
 export const TRAWL_USER_AGENT = `trawl/${VERSION} (+https://github.com/mjeightyfive/trawl)`
 
-/** Links a run with a signed-in profile never follows, on top of --skip. */
-export const PROFILE_SKIP = ['*logout*', '*signout*', '*/delete*', '*/unsubscribe*']
+const SIGN_OUT_WORDS = ['log', 'sign'].flatMap((word) =>
+  ['off', '-out', '_out', '-off', '_off'].map((end) => `${word}${end}`),
+)
+
+/**
+ * Links a run with a signed-in profile never follows, on top of --skip, however they are spelled.
+ * The longer words count only at the start of a part of the path, or of a name or a value in the
+ * query, because `/blog-outline` and `/design-office` hold them too.
+ */
+export const PROFILE_SKIP: readonly string[] = [
+  '*logout*',
+  '*signout*',
+  ...[...SIGN_OUT_WORDS, 'delete', 'unsubscribe'].flatMap((word) =>
+    ['/', '?', '&', '='].map((before) => `*${before}${word}*`),
+  ),
+]
 
 export interface CrawlOptions {
   seeds: string[]
@@ -88,9 +102,44 @@ export interface CrawlResult {
   leafCapped: LeafLimit | null
   seedFailed: boolean
   interrupted: boolean
+  /** `run.json` could not be written, so the run exits 1. */
+  reportLost: boolean
 }
 
 const GLOBAL_CONCURRENCY = 16
+
+/** One Chrome for a run: opened when first asked for, and again when it has died. */
+function chromeKeeper(open: () => Promise<Renderer>) {
+  let current: Promise<Renderer> | null = null
+  let latest: Renderer | null = null
+  const start = async () => {
+    latest = await open()
+    return latest
+  }
+  return {
+    async get(): Promise<Renderer> {
+      current ??= start()
+      const opening = current
+      const chrome = await opening
+      if (!chrome.closed?.()) return chrome
+      // The first task to notice replaces it; the others share the new one. The old one closes
+      // first, because both use the same profile folder.
+      if (current === opening) {
+        current = chrome
+          .close()
+          .catch(() => {})
+          .then(start)
+      }
+      return current
+    },
+    /** The Chrome that is up at this moment, or null while there is none. Starts nothing. */
+    running: (): Renderer | null => (latest?.closed?.() ? null : latest),
+    /** The User-Agent of the last Chrome that was up, also when it died and none followed. */
+    userAgent: () => latest?.userAgent,
+    /** The Chrome in use, or null when none was opened or it could not start. */
+    opened: async (): Promise<Renderer | null> => (current ? current.catch(() => null) : null),
+  }
+}
 
 export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
   const report = new RunReport()
@@ -142,21 +191,12 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
         userAgent,
       }),
     )
-  let rendererPromise: Promise<Renderer> | null = null
-  let signedOutPromise: Promise<Renderer> | null = null
-  const renderer = (url: string) => {
-    if (outsideProfile(url)) {
-      signedOutPromise ??= openSignedOut()
-      return signedOutPromise
-    }
-    rendererPromise ??= openChrome(options.profile)
-    return rendererPromise
-  }
+  const mainChrome = chromeKeeper(() => openChrome(options.profile))
   // It sends the profile's own User-Agent, so a run shows sites one browser.
-  const openSignedOut = async () => {
-    rendererPromise ??= openChrome(options.profile)
-    return openChrome(null, options.userAgent ?? (await rendererPromise).userAgent)
-  }
+  const signedOutChrome = chromeKeeper(async () =>
+    openChrome(null, options.userAgent ?? (await mainChrome.get()).userAgent),
+  )
+  const chromeFor = (url: string) => (outsideProfile(url) ? signedOutChrome : mainChrome)
 
   const fetcher = new Fetcher({
     hosts,
@@ -168,13 +208,18 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
     backoffMs: options.backoffMs,
     maxRetryAfterMs: options.maxRetryAfterMs,
     attempts: options.attempts,
-    renderer,
+    renderer: (url) => chromeFor(url).get(),
+    runningRenderer: (url) => chromeFor(url).running(),
+    signedIn: options.profile === null ? undefined : (url) => outsideProfile(url) === null,
     addresses,
     signal: options.signal,
+    log: options.log,
   })
 
   const skipPatterns = options.profile ? [...PROFILE_SKIP, ...options.skip] : options.skip
-  const skip = skipMatcher(skipPatterns)
+  const skipOwn = skipMatcher(options.skip)
+  const skipActs = options.profile ? skipMatcher(PROFILE_SKIP, { anySpelling: true }) : () => false
+  const skip = (url: string) => skipOwn(url) || skipActs(url)
 
   let active = 0
   let stopping = options.signal?.aborted ?? false
@@ -197,7 +242,16 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
     skip: (url, reason) => report.skip(url, reason),
     log: options.log,
   })
-  const pipeline = pagePipeline({ options, fetcher, output, renderMemory, frontier, report, skip })
+  const pipeline = pagePipeline({
+    options,
+    fetcher,
+    output,
+    renderMemory,
+    frontier,
+    report,
+    skip,
+    outsideProfile,
+  })
 
   const pump = () => {
     while (!stopping && active < GLOBAL_CONCURRENCY && frontier.queued > 0) {
@@ -209,7 +263,7 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
         .catch((error: unknown) => pipeline.taskFailed(task, error))
         .finally(() => {
           active--
-          if (task.type === 'page' && !task.recorded) frontier.releaseSlot()
+          if (task.type === 'page') frontier.pageDone(task)
           pump()
         })
     }
@@ -220,13 +274,18 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
   pump()
   await done
   const capped = frontier.capped
+  frontier.recordNofollow()
+  if (output.pdfsWithoutTool > 0) {
+    options.log(`note PDFs saved without their text: ${output.pdfsWithoutTool} (${NO_PDFTOTEXT})`)
+  }
 
   await closeExtraction()
-  const opened = rendererPromise as Promise<Renderer> | null
-  const openedRenderer = opened ? await opened.catch(() => null) : null
-  if (openedRenderer) await openedRenderer.close()
-  const signedOut = signedOutPromise as Promise<Renderer> | null
-  if (signedOut) await signedOut.then((chrome) => chrome.close()).catch(() => {})
+  for (const chrome of [await mainChrome.opened(), await signedOutChrome.opened()]) {
+    // The report matters more than a clean exit of Chrome.
+    await chrome?.close().catch((error: unknown) => {
+      options.log(`note Chrome: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
   await addresses?.close()
 
   if (cache) {
@@ -256,10 +315,9 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
   // A browser run records the User-Agent Chrome sent. An HTTP run records the trawl string,
   // or `--user-agent` when that was set.
   const userAgent =
-    options.browser && openedRenderer?.userAgent
-      ? openedRenderer.userAgent
-      : (options.userAgent ?? TRAWL_USER_AGENT)
-  await output.finish(report.runJson({ ...options, userAgent }, end))
+    (options.browser && mainChrome.userAgent()) || (options.userAgent ?? TRAWL_USER_AGENT)
+  const lost = await output.finish(report.runJson({ ...options, userAgent }, end))
+  const reportLost = logLost(lost, options.log)
   // Read again: a Ctrl-C while run.json was being written still makes the run interrupted.
-  return report.result(options.outDir, { ...end, interrupted: stopping })
+  return { ...report.result(options.outDir, { ...end, interrupted: stopping }), reportLost }
 }

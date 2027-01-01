@@ -1,12 +1,15 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import type { FetchedResponse } from './fetch-http.ts'
 import type { LeafKind, PageRecord, TableRecord } from './types.ts'
 
 const run = promisify(execFile)
+
+/** Why a PDF has no text on a machine without the tool. */
+export const NO_PDFTOTEXT = 'pdftotext is not installed'
 
 /** A PDF that pdftotext cannot finish in this time gets no text, and a note saying why. */
 const PDFTOTEXT_TIMEOUT_MS = 60_000
@@ -24,6 +27,15 @@ function segment(value: string): string {
   if (clean.length <= 80) return clean
   return `${clean.slice(0, 70)}-${hash(clean)}`
 }
+
+const FOLDERS = ['pages', 'tables', 'images', 'files'] as const
+const FILES = ['pages.jsonl', 'images.jsonl', 'files.jsonl', 'ocr.jsonl', 'run.json'] as const
+
+/**
+ * A file that a run or `trawl ocr` writes, relative to the output folder. Every write takes one,
+ * so a new name must be added above, and a folder that holds it is then refused.
+ */
+export type OutputFile = (typeof FILES)[number] | `${(typeof FOLDERS)[number]}/${string}`
 
 /** `https://a.com/docs/intro.html?x=1` → `docs/intro__<hash>.md`, relative to `pages/`. */
 export function urlToPath(url: string, primaryHost: string | null): string {
@@ -100,7 +112,7 @@ function extensionFor(url: string, contentType: string, body: Buffer): string {
 }
 
 interface MergedTable {
-  csv: string
+  csv: OutputFile
   header: string[]
   rows: string[][]
 }
@@ -139,6 +151,27 @@ async function quarantine(path: string): Promise<boolean> {
   }
 }
 
+async function endsWithNewline(path: string): Promise<boolean> {
+  const body = await readFile(path).catch(() => Buffer.alloc(0))
+  return body.length === 0 || body.at(-1) === 0x0a
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** The output folder cannot be used: a usage error, found before any request. */
+export class OutputFolderError extends Error {}
+
+export interface WriteError {
+  file: OutputFile
+  error: string
+}
+
+/** Names each lost file on the screen. True when `run.json` is one, so the command must exit 1. */
+export function logLost(lost: WriteError[], log: (line: string) => void): boolean {
+  for (const { file, error } of lost) log(`note ${file}: not written: ${error}`)
+  return lost.some(({ file }) => file === 'run.json')
+}
+
 /** Everything a run writes, under one directory. Appends are serialised per file. */
 export class Output {
   readonly dir: string
@@ -148,19 +181,65 @@ export class Output {
   private tableNames = new Set<string>()
   private fileNames = new Set<string>()
   private writes = new Map<string, Promise<void>>()
-  private writeErrors: { file: string; error: string }[] = []
+  private failedAppends = new Set<string>()
+  private writeErrors: WriteError[] = []
+  /** PDFs saved without their text because pdftotext is not installed. */
+  pdfsWithoutTool = 0
 
   constructor(dir: string, primaryHost: string | null) {
     this.dir = dir
     this.primaryHost = primaryHost
   }
 
+  /**
+   * Makes the folder and claims it for this run by creating `pages.jsonl`, which fails when it
+   * exists. So two runs never share a folder, even when they start together. A folder that holds
+   * anything else a run writes is refused first, before it is changed.
+   */
   async init(): Promise<void> {
-    await mkdir(this.dir, { recursive: true })
+    try {
+      await mkdir(this.dir, { recursive: true })
+    } catch (error) {
+      throw new OutputFolderError(`Cannot use ${this.dir} as the output folder: ${message(error)}`)
+    }
+    const found = await this.alreadyThere()
+    // `pages.jsonl` is what every run leaves, so the claim below names that folder a run.
+    if (found.length > 0 && !found.includes('pages.jsonl')) {
+      const names = found.join(', ').replace(/, ([^,]+)$/, ' and $1')
+      throw new OutputFolderError(
+        `${this.dir} already holds ${names}, which a run writes. Give -o a new folder, or leave -o out.`,
+      )
+    }
+    try {
+      await writeFile(this.inside('pages.jsonl'), '', { flag: 'wx' })
+    } catch (error) {
+      throw new OutputFolderError(
+        (error as NodeJS.ErrnoException).code === 'EEXIST'
+          ? `${this.dir} already holds a run. Give -o a new folder, or leave -o out.`
+          : `Cannot write in ${this.dir}: ${message(error)}`,
+      )
+    }
+  }
+
+  /**
+   * What the folder holds under a name that a run writes. Asking for each name, and not reading
+   * the folder, also finds `Run.json` on a disk where that is the same file.
+   */
+  private async alreadyThere(): Promise<string[]> {
+    const names = [...FOLDERS, ...FILES]
+    const there = await Promise.all(
+      names.map((name) =>
+        lstat(join(this.dir, name)).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    )
+    return names.filter((_, i) => there[i])
   }
 
   /** The absolute path for `file`, which must stay inside this run's directory. */
-  private inside(file: string): string {
+  private inside(file: OutputFile): string {
     const path = join(this.dir, file)
     const rel = relative(this.dir, path)
     if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
@@ -171,18 +250,21 @@ export class Output {
 
   /**
    * Appends stay in order per file. A failed append rejects for its caller and is recorded for
-   * `run.json`; the next append to the same file is still tried.
+   * `run.json`; the next append to the same file is still tried, on a line of its own when the
+   * failed one was cut short.
    */
-  private append(name: string, value: unknown): Promise<void> {
+  private append(name: OutputFile, value: unknown): Promise<void> {
     const previous = this.writes.get(name) ?? Promise.resolve()
-    const next = previous.then(() => appendFile(this.inside(name), `${JSON.stringify(value)}\n`))
+    const path = this.inside(name)
+    const next = previous.then(async () => {
+      const cut = this.failedAppends.delete(name) && !(await endsWithNewline(path))
+      await appendFile(path, `${cut ? '\n' : ''}${JSON.stringify(value)}\n`)
+    })
     this.writes.set(
       name,
       next.catch((error: unknown) => {
-        this.writeErrors.push({
-          file: name,
-          error: error instanceof Error ? error.message : String(error),
-        })
+        this.failedAppends.add(name)
+        this.writeErrors.push({ file: name, error: message(error) })
       }),
     )
     return next
@@ -192,7 +274,7 @@ export class Output {
    * A path under `pages/` no other owner has, even on a case-insensitive disk. A crawl's owner
    * is the page's URL; `trawl extract` passes the saved file, so two copies of a page keep both.
    */
-  private reservePagePath(url: string, owner: string): string {
+  private reservePagePath(url: string, owner: string): OutputFile {
     let path = urlToPath(url, this.primaryHost)
     const holder = this.taken.get(path.toLowerCase())
     if (holder !== undefined && holder !== owner) {
@@ -250,7 +332,7 @@ export class Output {
     { downloaded = true }: { downloaded?: boolean } = {},
   ): Promise<string> {
     const ext = extensionFor(response.finalUrl, response.contentType, response.body)
-    const file = `images/${hash(response.body, 12)}.${ext}`
+    const file: OutputFile = `images/${hash(response.body, 12)}.${ext}`
     const path = this.inside(file)
     const exists = await stat(path).then(
       () => true,
@@ -267,6 +349,7 @@ export class Output {
       file,
       contentType: response.contentType,
       bytes: response.body.byteLength,
+      truncated: response.truncated,
       ...context,
       ...(quarantined ? {} : { quarantine: false }),
     })
@@ -284,7 +367,7 @@ export class Output {
     if (this.fileNames.has(name.toLowerCase()))
       name = name.replace(/(\.[^.]+)$/, `-${hash(response.url)}$1`)
     this.fileNames.add(name.toLowerCase())
-    const file = `files/${name}`
+    const file: OutputFile = `files/${name}`
     const path = this.inside(file)
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, response.body)
@@ -306,6 +389,9 @@ export class Output {
         } catch (error) {
           textError = error instanceof Error ? error.message.split('\n')[0] : String(error)
         }
+      } else {
+        textError = NO_PDFTOTEXT
+        this.pdfsWithoutTool++
       }
     }
     await this.append('files.jsonl', {
@@ -323,15 +409,25 @@ export class Output {
     return file
   }
 
-  async finish(run: Record<string, unknown>): Promise<void> {
+  /** Writes the tables and `run.json`. Returns every write of the run that failed. */
+  async finish(run: Record<string, unknown>): Promise<WriteError[]> {
     await Promise.all(this.writes.values())
     for (const table of this.tables.values()) {
       const lines = [['page', 'heading', 'caption', ...table.header], ...table.rows]
       const path = this.inside(table.csv)
-      await mkdir(dirname(path), { recursive: true })
-      await writeFile(path, `${lines.map((line) => line.map(csvCell).join(',')).join('\n')}\n`)
+      try {
+        await mkdir(dirname(path), { recursive: true })
+        await writeFile(path, `${lines.map((line) => line.map(csvCell).join(',')).join('\n')}\n`)
+      } catch (error) {
+        this.writeErrors.push({ file: table.csv, error: message(error) })
+      }
     }
     const report = this.writeErrors.length > 0 ? { ...run, writeErrors: this.writeErrors } : run
-    await writeFile(this.inside('run.json'), `${JSON.stringify(report, null, 2)}\n`)
+    try {
+      await writeFile(this.inside('run.json'), `${JSON.stringify(report, null, 2)}\n`)
+    } catch (error) {
+      this.writeErrors.push({ file: 'run.json', error: message(error) })
+    }
+    return this.writeErrors
   }
 }

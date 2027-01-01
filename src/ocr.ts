@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { defaultCacheDir } from './cache.ts'
 import { imageSize } from './image-size.ts'
+import type { OutputFile } from './output.ts'
 
 const run = promisify(execFile)
 
@@ -109,6 +110,16 @@ function readingOrder(lines: OcrLine[]): OcrLine[] {
 function result(width: number | null, height: number | null, lines: OcrLine[]): OcrResult {
   const ordered = readingOrder(lines.filter((line) => line.text.trim() !== ''))
   return { width, height, lines: ordered, text: ordered.map((line) => line.text).join('\n') }
+}
+
+/** A saved result, or null when there is none or the file is damaged, so the image is read again. */
+async function readCached(path: string): Promise<OcrResult | null> {
+  try {
+    const saved = JSON.parse(await readFile(path, 'utf8')) as OcrResult | null
+    return Array.isArray(saved?.lines) ? saved : null
+  } catch {
+    return null
+  }
 }
 
 type OcrRead = Map<string, OcrResult | { error: string }>
@@ -303,7 +314,7 @@ export async function runOcr(
   const lang = options.lang ?? 'eng'
   const variant = engine === 'tesseract' ? `tesseract-${lang}` : 'vision'
 
-  const ocrFile = join(options.dir, 'ocr.jsonl')
+  const ocrFile = join(options.dir, 'ocr.jsonl' satisfies OutputFile)
   const previous = await readJsonl<{
     sha: string
     engine: string
@@ -327,15 +338,16 @@ export async function runOcr(
   const seen = new Set<string>()
   const work: (ImageRow & { sha: string; path: string })[] = []
   let skipped = 0
+  const unsupported = new Set<string>()
   for (const row of images.rows) {
     // Images are named by their content's hash, so one hash is one read whatever the extension.
     const sha = row.file.replace(/^images\//, '').replace(/\.[^.]+$/, '')
     if (seen.has(sha)) continue
     seen.add(sha)
     const path = join(options.dir, row.file)
-    const data = SUPPORTED.has(extname(row.file).toLowerCase())
-      ? await readFile(path).catch(() => null)
-      : null
+    const extension = extname(row.file).toLowerCase()
+    if (!SUPPORTED.has(extension)) unsupported.add(extension || 'no extension')
+    const data = SUPPORTED.has(extension) ? await readFile(path).catch(() => null) : null
     const size = data ? imageSize(data) : null
     if (!data || (size && (size.width < MIN_WIDTH || size.height < MIN_HEIGHT))) {
       skipped++
@@ -356,8 +368,8 @@ export async function runOcr(
     const results: OcrRead = new Map()
     const fresh: typeof batch = []
     for (const item of batch) {
-      const cached = await readFile(cacheFile(item.sha), 'utf8').catch(() => null)
-      if (cached) results.set(item.path, JSON.parse(cached) as OcrResult)
+      const cached = await readCached(cacheFile(item.sha))
+      if (cached) results.set(item.path, cached)
       else fresh.push(item)
     }
     if (fresh.length > 0) {
@@ -373,7 +385,12 @@ export async function runOcr(
       const cached = !fresh.includes(item)
       if (!('error' in value)) {
         read++
-        if (!cached) await writeFile(cacheFile(item.sha), JSON.stringify(value))
+        if (!cached) {
+          // Renamed into place, so a run that stops never leaves half a file.
+          const writing = `${cacheFile(item.sha)}.${process.pid}.tmp`
+          await writeFile(writing, JSON.stringify(value))
+          await rename(writing, cacheFile(item.sha))
+        }
       }
       await appendFile(
         ocrFile,
@@ -396,6 +413,9 @@ export async function runOcr(
       )
     }
   }
-  options.log(`OCR (${variant}): ${read} of ${todo.length} images read, ${skipped} skipped.`)
+  const formats = unsupported.size > 0 ? ` (not read: ${[...unsupported].sort().join(', ')})` : ''
+  options.log(
+    `OCR (${variant}): ${read} of ${todo.length} images read, ${skipped} skipped${formats}.`,
+  )
   return { read, skipped, engine }
 }

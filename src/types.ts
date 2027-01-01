@@ -6,6 +6,8 @@ export type Via = 'http' | 'browser' | 'file'
 export interface LinkRef {
   url: string
   text: string
+  /** The site marked the link rel="nofollow", so a crawl does not follow it. */
+  nofollow?: true
 }
 
 export interface ImageRef {

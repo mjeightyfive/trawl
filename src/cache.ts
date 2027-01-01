@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 
@@ -11,6 +11,12 @@ export interface CachedResponse {
   storedAt: string
   body: Buffer
 }
+
+/**
+ * The namespace of responses fetched without a sign-in. The first one, `http`, is not read any
+ * more: it can hold half files and files that a signed-in run fetched.
+ */
+export const RESPONSES = 'http-2'
 
 export function defaultCacheDir(): string {
   if (process.env.TRAWL_CACHE_DIR) return process.env.TRAWL_CACHE_DIR
@@ -40,8 +46,13 @@ export class DiskCache {
   async get(namespace: string, url: string): Promise<CachedResponse | null> {
     const paths = this.paths(namespace, url)
     try {
-      const meta = JSON.parse(await readFile(paths.meta, 'utf8')) as Omit<CachedResponse, 'body'>
-      return { ...meta, body: await readFile(paths.body) }
+      const { bytes, ...meta } = JSON.parse(await readFile(paths.meta, 'utf8')) as Omit<
+        CachedResponse,
+        'body'
+      > & { bytes: number }
+      const body = await readFile(paths.body)
+      // The two files are written one after the other, so a stop between them leaves a mismatch.
+      return body.byteLength === bytes ? { ...meta, body } : null
     } catch {
       return null
     }
@@ -51,8 +62,20 @@ export class DiskCache {
     const paths = this.paths(namespace, entry.url)
     const { body, ...meta } = entry
     await mkdir(paths.dir, { recursive: true })
-    await writeFile(paths.body, body)
-    await writeFile(paths.meta, JSON.stringify(meta))
+    await this.replace(paths.body, body)
+    await this.replace(paths.meta, JSON.stringify({ ...meta, bytes: body.byteLength }))
+  }
+
+  /** Writes beside the file and renames, so a reader never sees half of it. */
+  private async replace(path: string, data: Buffer | string): Promise<void> {
+    const temporary = `${path}.${randomUUID()}.tmp`
+    try {
+      await writeFile(temporary, data)
+      await rename(temporary, path)
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => {})
+      throw error
+    }
   }
 
   /**
