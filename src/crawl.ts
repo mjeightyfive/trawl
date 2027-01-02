@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { couldAct, PROFILE_SKIP } from './acts.ts'
 import { AddressGuard, type Resolve } from './address.ts'
 import { DiskCache } from './cache.ts'
 import { closeExtraction } from './extract/document.ts'
@@ -15,6 +16,7 @@ import type { LeafKind, Scope, Skipped } from './types.ts'
 import { hostOf, normalizeUrl, skipMatcher } from './url.ts'
 
 export type { LeafLimit }
+export { PROFILE_SKIP }
 
 export const VERSION = (
   JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
@@ -24,23 +26,6 @@ export const VERSION = (
 
 /** Sent on `--http`, and added to the end of Chrome's own User-Agent unless `--profile` is set. */
 export const TRAWL_USER_AGENT = `trawl/${VERSION} (+https://github.com/mjeightyfive/trawl)`
-
-const SIGN_OUT_WORDS = ['log', 'sign'].flatMap((word) =>
-  ['off', '-out', '_out', '-off', '_off'].map((end) => `${word}${end}`),
-)
-
-/**
- * Links a run with a signed-in profile never follows, on top of --skip, however they are spelled.
- * The longer words count only at the start of a part of the path, or of a name or a value in the
- * query, because `/blog-outline` and `/design-office` hold them too.
- */
-export const PROFILE_SKIP: readonly string[] = [
-  '*logout*',
-  '*signout*',
-  ...[...SIGN_OUT_WORDS, 'delete', 'unsubscribe'].flatMap((word) =>
-    ['/', '?', '&', '='].map((before) => `*${before}${word}*`),
-  ),
-]
 
 export interface CrawlOptions {
   seeds: string[]
@@ -217,9 +202,8 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
   })
 
   const skipPatterns = options.profile ? [...PROFILE_SKIP, ...options.skip] : options.skip
-  const skipOwn = skipMatcher(options.skip)
-  const skipActs = options.profile ? skipMatcher(PROFILE_SKIP, { anySpelling: true }) : () => false
-  const skip = (url: string) => skipOwn(url) || skipActs(url)
+  const skip = skipMatcher(options.skip)
+  const acts = options.profile ? couldAct : () => false
 
   let active = 0
   let stopping = options.signal?.aborted ?? false
@@ -250,6 +234,7 @@ export async function crawl(options: CrawlOptions): Promise<CrawlResult> {
     frontier,
     report,
     skip,
+    acts,
     outsideProfile,
   })
 

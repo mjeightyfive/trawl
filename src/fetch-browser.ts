@@ -1,8 +1,15 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type BrowserContext, type CDPSession, chromium, type Page } from 'playwright-core'
+import {
+  type BrowserContext,
+  type CDPSession,
+  chromium,
+  type Page,
+  type Response,
+} from 'playwright-core'
 import type { AddressGuard } from './address.ts'
+import { charactersOf, headerCharset, isUnnamedUtf8, rereadAsUtf8 } from './charset.ts'
 import { TRAWL_USER_AGENT } from './crawl.ts'
 import { REDIRECT_STATUSES } from './fetch-http.ts'
 import { sleep } from './hosts.ts'
@@ -44,6 +51,9 @@ const READ_LIMIT_MS = 150_000
 
 /** After a page was kept from leaving, how long Chrome gets to say that it had loaded by then. */
 const HELD_SETTLE_MS = 500
+
+/** How long Chrome may take to hand over the bytes of a page that it has already loaded. */
+const PAGE_BYTES_LIMIT_MS = 5_000
 
 /** How long a tab may take to close before trawl goes on without it. */
 const TAB_CLOSE_LIMIT_MS = 5_000
@@ -355,7 +365,13 @@ async function watchPage(
   refused: (url: string) => Promise<boolean>,
   held: () => void,
 ): Promise<Steps> {
-  const steps: Steps = { status: null, headers: {}, redirect: null, byPage: false, file: null }
+  const steps: Steps = {
+    status: null,
+    headers: {},
+    redirect: null,
+    byPage: false,
+    file: null,
+  }
   const { frameTree } = await cdp.send('Page.getFrameTree')
   const stop = (requestId: string) =>
     cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => {})
@@ -512,12 +528,42 @@ export async function openRenderer(options: {
     }
   } catch {}
 
-  const readPage = async (page: Page, screenshots: boolean) => {
+  /**
+   * The characters of a UTF-8 page that Chrome read as windows-1252, as it does when the page names
+   * no set, and null for any other page. Null too when its bytes cannot be had: Chrome gave those
+   * of a page of 14 MB, and had dropped those of one of 16 MB. It also drops them when a script puts
+   * a page of its own, from a `blob:` address, in the place of this one.
+   */
+  const misreadCharacters = async (
+    page: Page,
+    steps: Steps,
+    response: Response,
+  ): Promise<Set<string> | null> => {
+    if (headerCharset(steps.headers['content-type'] ?? '')) return null
+    try {
+      const set = await page.evaluate(() => document.characterSet)
+      if (set !== 'windows-1252') return null
+      const reading = whileOpen(response.body())
+      const body = await within(PAGE_BYTES_LIMIT_MS, 'reading the bytes of the page', reading)
+      return isUnnamedUtf8(body) ? charactersOf(body) : null
+    } catch {
+      return null
+    }
+  }
+
+  const readPage = async (
+    page: Page,
+    screenshots: boolean,
+    misread: () => Promise<Set<string> | null>,
+  ) => {
     await expandDisclosures(page)
     const notes: string[] = []
     const pending = await settleExpanded(page)
     if (pending) notes.push(pending)
-    const html = await page.content()
+    const given = await page.content()
+    const held = await misread()
+    const right = (text: string) => (held ? rereadAsUtf8(text, held) : text)
+    const html = right(given)
     const shots: Screenshot[] = []
     if (screenshots) {
       for (const handle of await page.$$('canvas, svg')) {
@@ -549,7 +595,7 @@ export async function openRenderer(options: {
             png: await handle.screenshot({ timeout: SHOT_TIMEOUT_MS }),
             width: Math.round(box.width),
             height: Math.round(box.height),
-            label: info.label,
+            label: right(info.label),
           })
         } catch (error) {
           const reason = error instanceof Error ? error.message.split('\n')[0] : String(error)
@@ -620,7 +666,9 @@ export async function openRenderer(options: {
         const read = await within(
           options.readLimitMs ?? READ_LIMIT_MS,
           'reading the page',
-          readPage(page, load.screenshots),
+          readPage(page, load.screenshots, async () =>
+            loaded === 'cut' ? null : misreadCharacters(page, steps, loaded),
+          ),
         )
         if (loaded === 'cut') {
           read.notes.push(

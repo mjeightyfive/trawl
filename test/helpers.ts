@@ -94,6 +94,22 @@ export async function jsonl<T = Record<string, unknown>>(path: string): Promise<
     .map((line) => JSON.parse(line) as T)
 }
 
+/** How many times longer `big` takes than `small`: the best of a few turns, so a busy machine adds little. */
+export function timesLonger(big: () => void, small: () => void): number {
+  const best = { big: Infinity, small: Infinity }
+  for (let turn = 0; turn < 5; turn++) {
+    for (const [name, work] of [
+      ['big', big],
+      ['small', small],
+    ] as const) {
+      const start = performance.now()
+      work()
+      best[name] = Math.min(best[name], performance.now() - start)
+    }
+  }
+  return best.big / best.small
+}
+
 /** A file's com.apple.quarantine value, or null when it has none or xattr is not here. */
 export function quarantineOf(path: string): string | null {
   try {

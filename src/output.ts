@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFile, lstat, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import type { FetchedResponse } from './fetch-http.ts'
 import type { LeafKind, PageRecord, TableRecord } from './types.ts'
@@ -13,6 +13,9 @@ export const NO_PDFTOTEXT = 'pdftotext is not installed'
 
 /** A PDF that pdftotext cannot finish in this time gets no text, and a note saying why. */
 const PDFTOTEXT_TIMEOUT_MS = 60_000
+/** The most that pdftotext may write for one PDF, as text or as errors. */
+const PDFTOTEXT_MAX_BYTES = 64 * 1024 * 1024
+const MAX_REASON = 200
 
 const hash = (value: string | Buffer, length = 8) =>
   createHash('sha256').update(value).digest('hex').slice(0, length)
@@ -133,6 +136,46 @@ function findPdftotext(): Promise<string | null> {
     .then(({ stdout }) => stdout.trim() || null)
     .catch(() => null)
   return pdftotext
+}
+
+/**
+ * Why pdftotext gave no text for the PDF at `path`, in one short line. Node's own message is only
+ * the command, so the reason comes from what the tool wrote. It should not show the folders of this
+ * machine, so all from the first path up to the last file name is cut.
+ */
+export function pdfFailure(
+  error: unknown,
+  path: string,
+  { timeout, maxBuffer }: { timeout: number; maxBuffer: number },
+): string {
+  const { code, killed, signal, stderr, syscall } = error as {
+    code?: string | number | null
+    killed?: boolean
+    signal?: string | null
+    stderr?: string
+    syscall?: string
+  }
+  if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+    return `pdftotext gave more than ${maxBuffer / 1024 ** 2} MB of output`
+  }
+  if (killed) return `pdftotext took longer than ${timeout / 1000} s`
+  if (syscall?.startsWith('spawn')) return `pdftotext could not be started (${code})`
+  const lines = (stderr ?? '').split('\n').filter((line) => line.trim() !== '')
+  // Warnings come first for some files, and say nothing about the failure.
+  const said = lines.find((line) => /error/i.test(line)) ?? lines[0]
+  // Without `stderr` the tool did its work, and saving the text failed: the message is the system's.
+  const silent = `pdftotext failed without a reason (${signal ?? `exit code ${code}`})`
+  const reason = said ?? (stderr === undefined ? message(error) : silent)
+  return (
+    reason
+      .replaceAll(path, basename(path))
+      .replace(/\s+/g, ' ')
+      // Not the slash in `I/O Error`.
+      .replace(/(?<!\w)\/.*\//, '')
+      .trim()
+      .slice(0, MAX_REASON)
+      .replace(/[\ud800-\udbff]$/, '')
+  )
 }
 
 /**
@@ -378,16 +421,16 @@ export class Output {
     if (ext === 'pdf') {
       const binary = await findPdftotext()
       if (binary) {
+        const limits = { maxBuffer: PDFTOTEXT_MAX_BYTES, timeout: PDFTOTEXT_TIMEOUT_MS }
         try {
           const { stdout } = await run(binary, ['-layout', '-enc', 'UTF-8', path, '-'], {
-            maxBuffer: 64 * 1024 * 1024,
-            timeout: PDFTOTEXT_TIMEOUT_MS,
+            ...limits,
             killSignal: 'SIGKILL',
           })
           text = stdout
           await writeFile(path.replace(/\.pdf$/i, '.txt'), stdout)
         } catch (error) {
-          textError = error instanceof Error ? error.message.split('\n')[0] : String(error)
+          textError = pdfFailure(error, path, limits)
         }
       } else {
         textError = NO_PDFTOTEXT

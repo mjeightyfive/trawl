@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { COULD_ACT } from '../src/acts.ts'
 import { DiskCache, RESPONSES } from '../src/cache.ts'
 import { crawl, PROFILE_SKIP } from '../src/crawl.ts'
 import { Fetcher } from '../src/fetcher.ts'
@@ -1240,8 +1241,12 @@ describe('browser tier', () => {
     expect(signedIn.calls.map((call) => call.url)).toEqual([SEED, 'https://example.test/reports'])
     const run = JSON.parse(await readFile(join(opts.outDir, 'run.json'), 'utf8'))
     expect(run.options.skip).toEqual(PROFILE_SKIP)
-    // As without the mark, a sign-out link is not listed: `skip` in the options says why.
+    // A sign-out link that the site marked nofollow is listed once, as without the mark.
     expect(run.skipped).toEqual([
+      ...[...links, '/sign-out'].map((href) => ({
+        url: `https://example.test${href}`,
+        reason: COULD_ACT,
+      })),
       { url: 'https://example.test/help', reason: 'the site marked the link nofollow' },
     ])
 
@@ -1249,6 +1254,96 @@ describe('browser tier', () => {
     const plain = fake((url) => (url === SEED ? { html } : {}))
     await crawl(await options({ seeds: [SEED], level: 1, browser: true, renderer: plain.renderer }))
     expect(plain.calls.map((call) => call.url)).toContain('https://example.test/logout')
+  })
+
+  it('lists once each link, image and file it left alone with a profile, and no other', async () => {
+    process.env.TRAWL_PROFILES_DIR = await tempDir()
+    await recordSite('work', SEED)
+    const anchors = (hrefs: string[]) => hrefs.map((href) => `<a href="${href}">x</a>`).join('')
+    const body = (inside: string) => READY.replace('</main>', `${inside}</main>`)
+    const first = [
+      '/next',
+      '/log%20out',
+      '/log%20out#top',
+      '/files/delete.pdf',
+      '/search?q=delete',
+      // Not listed: out of scope, an excluded kind, and the author's own --skip.
+      'https://elsewhere.test/logout',
+      '/delete.mp4',
+      '/own/logout',
+    ]
+    const picture = '<img src="/img/icon-delete.png" alt="A bin" width="300" height="200">'
+    const pages: Record<string, string> = {
+      [SEED]: body(anchors(first) + picture),
+      // Deeper than --level, but for the picture, which belongs to this page.
+      'https://example.test/next': body(anchors(['/log%20out', '/deeper/logout']) + picture),
+    }
+    const { calls, downloads, renderer } = fake((url) => (pages[url] ? { html: pages[url] } : {}))
+    const opts = await options({
+      seeds: [SEED],
+      level: 1,
+      browser: true,
+      profile: 'work',
+      skip: ['/own/*'],
+      renderer,
+    })
+    const result = await crawl(opts)
+    expect(calls.map((call) => call.url).sort()).toEqual([
+      'https://example.test/next',
+      SEED,
+      'https://example.test/search?q=delete',
+    ])
+    expect(downloads).toEqual([])
+    expect(result.skipped.filter((left) => left.reason === COULD_ACT)).toEqual(
+      ['/img/icon-delete.png', '/log%20out', '/files/delete.pdf'].map((path) => ({
+        url: `https://example.test${path}`,
+        reason: COULD_ACT,
+      })),
+    )
+    expect(JSON.stringify(result.skipped)).not.toMatch(/elsewhere|mp4|own|deeper/)
+  })
+
+  it('follows no redirect to a sign-out address with a profile, for pages and files', async () => {
+    process.env.TRAWL_PROFILES_DIR = await tempDir()
+    await recordSite('work', SEED)
+    const moves: Record<string, string> = {
+      '/a': '/log%20out',
+      // What only the address as written says, and Chrome would open.
+      '/b': '/app#/logout',
+      '/c': '/app?utm_term=delete',
+      '/d.csv': '/files/log+off.csv',
+    }
+    const anchors = Object.keys(moves).map((href) => `<a href="${href}">x</a>`)
+    const html = READY.replace('</main>', `${anchors.join('')}</main>`)
+    const { calls, renderer } = fake((url) => {
+      if (url === SEED) return { html }
+      return { status: 302, redirect: moves[new URL(url).pathname] }
+    })
+    const chrome = await renderer()
+    const files: string[] = []
+    const fetchBytes: Renderer['fetchBytes'] = async (url, limits) => {
+      const { pathname } = new URL(url)
+      if (pathname === '/robots.txt') return chrome.fetchBytes(url, limits)
+      files.push(pathname)
+      return { status: 302, headers: { location: moves[pathname] ?? '' }, body: Buffer.alloc(0) }
+    }
+    const opts = await options({
+      seeds: [SEED],
+      level: 1,
+      browser: true,
+      profile: 'work',
+      renderer: async () => ({ ...chrome, fetchBytes }),
+    })
+    const { skipped } = await crawl(opts)
+    const asked = calls.map((call) => new URL(call.url).pathname).sort()
+    expect(asked).toEqual(['/a', '/b', '/c', '/page'])
+    expect(files).toEqual(['/d.csv'])
+    expect(skipped.sort((a, b) => (a.url < b.url ? -1 : 1))).toEqual(
+      Object.entries(moves).map(([from, to]) => ({
+        url: `https://example.test${from}`,
+        reason: `redirected to skipped https://example.test${to}: ${COULD_ACT}`,
+      })),
+    )
   })
 
   it('renders with a profile only on its sites, unless --profile-any-site', async () => {

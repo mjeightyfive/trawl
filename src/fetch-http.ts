@@ -1,5 +1,6 @@
 import type { Dispatcher } from 'undici'
 import { type CachedResponse, type DiskCache, RESPONSES } from './cache.ts'
+import { headerCharset, metaCharset } from './charset.ts'
 import { type ByteLimit, limitFor } from './renderer.ts'
 
 export interface FetchedResponse {
@@ -169,12 +170,8 @@ export async function httpGet(url: string, options: HttpOptions): Promise<Fetche
 
 /** Decode an HTML body using the header charset, then a `<meta>` charset, then UTF-8. */
 export function decodeHtml(body: Buffer, contentType: string): string {
-  const fromHeader = /charset=["']?([\w-]+)/i.exec(contentType)?.[1]
-  const head = body.subarray(0, 4096).toString('latin1')
-  const fromMeta =
-    /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] ??
-    /<meta[^>]+content=["'][^"']*charset=([\w-]+)/i.exec(head)?.[1]
-  for (const label of [fromHeader, fromMeta, 'utf-8']) {
+  const fromMeta = metaCharset(body.subarray(0, 4096).toString('latin1'))
+  for (const label of [headerCharset(contentType), fromMeta, 'utf-8']) {
     if (!label) continue
     try {
       return new TextDecoder(label).decode(body)

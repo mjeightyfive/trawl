@@ -2,7 +2,10 @@ import { expect, it } from 'vitest'
 import { looksLikeAppShell } from '../src/detect.ts'
 import { extractImages } from '../src/extract/images.ts'
 import { parseDocument } from '../src/extract/parse.ts'
+import { extractTables } from '../src/extract/tables.ts'
 import { blockText, inlineAccessibleNames, textOutsideTables } from '../src/extract/text.ts'
+import { Frontier } from '../src/frontier.ts'
+import { timesLonger } from './helpers.ts'
 
 /** How often `run` reads the element `selector`, which says more than a time on a busy machine. */
 function readsOf(html: string, selector: string, run: (doc: Document) => unknown): number {
@@ -100,6 +103,71 @@ it('takes a long caption out of the context before cutting it', () => {
   )
   const [image] = extractImages(doc, 'https://a.example/')
   expect(image?.context).toBe('After. '.repeat(100).slice(0, 300))
+})
+
+it('lays out cells a hundred columns wide about as fast as narrow ones', () => {
+  // Both give the same rows, since a column in which no cell starts is left out.
+  const pageOf = (span: string) =>
+    parseDocument(
+      `<table>${`<tr><td rowspan=0${span}>x</td></tr>`.repeat(300)}</table>`,
+      'https://a.example/',
+    )
+  const [wide, narrow] = [pageOf(' colspan=100'), pageOf('')]
+  expect(extractTables(wide)).toEqual(extractTables(narrow))
+  // It took over 50 times as long.
+  expect(
+    timesLonger(
+      () => extractTables(wide),
+      () => extractTables(narrow),
+    ),
+  ).toBeLessThan(15)
+})
+
+const endlessFrontier = () =>
+  new Frontier({
+    maxPages: Infinity,
+    maxFiles: Infinity,
+    maxBytes: Infinity,
+    exclude: new Set(),
+    knownRefusal: () => null,
+    stopping: () => false,
+    skip: () => {},
+    log: () => {},
+  })
+
+it('takes the next file about as fast however many pages wait before it', () => {
+  const start = 'https://a.example/'
+  const take = (waiting: number) => {
+    const frontier = endlessFrontier()
+    frontier.enqueuePage(start, 0, null, start)
+    frontier.next()
+    for (let i = 0; i < waiting; i++) frontier.enqueuePage(`${start}${i}`, 1, start, start)
+    for (let i = 0; i < 1000; i++)
+      frontier.enqueueLeaf(`${start}${i}.pdf`, 'files', { page: start })
+    return () => {
+      for (let i = 0; i < 200; i++) expect(frontier.next()?.type).toBe('leaf')
+    }
+  }
+  // It took over 50 times as long.
+  expect(timesLonger(take(20_000), take(0))).toBeLessThan(15)
+})
+
+it('takes the next page about as fast however many pages wait behind it', () => {
+  const take = (waiting: number) => {
+    const frontier = endlessFrontier()
+    for (let i = 0; i < waiting; i++) {
+      const url = `https://a.example/${i}`
+      frontier.enqueuePage(url, 0, null, url)
+    }
+    return () => {
+      // Checked once, because a check for each page would take longer than the work.
+      let pages = 0
+      for (let i = 0; i < 200; i++) if (frontier.next()?.type === 'page') pages++
+      expect(pages).toBe(200)
+    }
+  }
+  // It took over 100 times as long when each page taken moved all the others.
+  expect(timesLonger(take(100_000), take(1_000))).toBeLessThan(15)
 })
 
 // The pattern used to take several seconds on these pages. It now takes a few milliseconds.

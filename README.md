@@ -174,7 +174,8 @@ The fields of each file:
 - **`files.jsonl`**: `url`, `file`, `kind` (`files`, `data` or `media`), `contentType`,
   `bytes`, `truncated` (the file was larger than 50 MB and is cut short), the same context
   fields as an image, and for a PDF either `text` (from `pdftotext`, when it is installed) or
-  `textError` (why there is none: `pdftotext` is not installed, or it took over a minute, say).
+  `textError` (why there is none: `pdftotext` is not installed, the PDF needs a password, or it
+  took over a minute, say).
 - **`quarantine: false`** on an `images.jsonl` or `files.jsonl` row: on macOS every download
   gets the `com.apple.quarantine` flag, as a browser's downloads do, so Gatekeeper checks the
   file before it opens. `false` means setting the flag failed; the file is still saved.
@@ -184,7 +185,7 @@ The fields of each file:
   fractions of the image from its top-left corner) and `text`; or `error` when the image could
   not be read.
 - **`run.json`**: `tool`, `version`, `startedAt`, `finishedAt`, `durationMs`, `options` (the
-  run's `seeds`, `level`, `exclude`, `skip` with a profile's own patterns, `scope`, `maxPages`,
+  run's `seeds`, `level`, `exclude`, `skip` with a profile's built-in rule in words, `scope`, `maxPages`,
   `maxFiles`, `maxBytes`, `browser`, `profile`, `profileAnySite`, `delayMs`,
   `concurrency`, `refresh`, `ignoreRobots`, `allowPrivate`, `timeoutMs`, `maxPageBytes`,
   `maxFileBytes`, `cache` (whether the disk cache was used; its folder is not recorded),
@@ -360,12 +361,13 @@ needs it is missed. Run `login` again with the same `--profile` to add a site, o
 `--profile-any-site` to use the profile anyway. A profile made before trawl recorded sites has none
 yet, so sign in with it once more.
 
-With a profile, trawl does not follow links that look like an action, on top of your `--skip`, so a
-crawl does not sign you out or act as you. Those are links with `logout` or `signout` anywhere, and
-links where `logoff`, `log-out`, `log-off`, `signoff`, `sign-out`, `sign-off`, `delete` or
-`unsubscribe` comes right after a `/`, `?`, `&` or `=`. `_` counts as `-`, upper case as lower case,
-and a code such as `%6F` or `%2F` as its character. The exact patterns are under `options.skip` in
-`run.json`. Pages rendered in Chrome cannot install service workers.
+With a profile, trawl does not open links that could sign you out, delete something or unsubscribe
+you, on top of your `--skip`. Those have log out, log off, sign out, sign off, delete or unsubscribe
+in their path or query, in any spelling, such as `/logout`, `/Log_Off` and `/sign%20out`. A redirect
+there is not followed either, also when the word comes after a `#`. A page such as
+`/how-to-delete-a-file` is left out too, but a search such as `/search?q=delete` is not. Each one is
+listed in `run.json`'s `skipped`. Other words do not count: trawl opens `/remove/5`. Pages rendered
+in Chrome cannot install service workers.
 
 ## Pages you saved yourself
 

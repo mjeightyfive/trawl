@@ -233,26 +233,20 @@ export function inScope(url: string, seed: string, scope: Scope): boolean {
 /**
  * Glob patterns: `*` matches anything and every other character is literal, so a colon or a
  * question mark means itself. One that starts with a scheme matches the whole URL; anything
- * else matches the path and query, so `/tag/*` skips every tag page on any host. `anySpelling`
- * also matches upper and lower case alike, and reads each code of a plain character, such as
- * `%2F`, as that character.
+ * else matches the path and query, so `/tag/*` skips every tag page on any host.
  */
-export function skipMatcher(
-  patterns: readonly string[],
-  { anySpelling = false }: { anySpelling?: boolean } = {},
-): (url: string) => boolean {
+export function skipMatcher(patterns: readonly string[]): (url: string) => boolean {
   const compiled = patterns.map((pattern) => {
     const whole = /^[a-z][a-z0-9+.-]*:\/\//i.test(pattern)
     const source = oneSpelling(pattern)
       .split('*')
       .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
       .join('.*')
-    return { whole, regex: new RegExp(`^${source}$`, anySpelling ? 'i' : '') }
+    return { whole, regex: new RegExp(`^${source}$`) }
   })
   return (url) => {
     const parsed = new URL(url)
     const path = `${parsed.pathname}${parsed.search}`
-    const spelled = (text: string) => (anySpelling ? decode(text, /./) : oneSpelling(text))
-    return compiled.some(({ whole, regex }) => regex.test(spelled(whole ? url : path)))
+    return compiled.some(({ whole, regex }) => regex.test(oneSpelling(whole ? url : path)))
   }
 }

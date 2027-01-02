@@ -1,5 +1,5 @@
 import type { LeafContext } from './output.ts'
-import type { LeafKind, Via } from './types.ts'
+import type { Kind, LeafKind, Via } from './types.ts'
 import { addressKey } from './url.ts'
 
 /** The limit that stopped a run saving images and files. */
@@ -15,6 +15,8 @@ export interface PageTask {
   recorded?: boolean
   /** How the page was asked for, for its row when it fails. */
   via?: Via
+  /** The work on it, once that has begun. */
+  run?: Promise<void>
 }
 
 export interface LeafTask {
@@ -22,11 +24,13 @@ export interface LeafTask {
   url: string
   kind: LeafKind
   context: LeafContext
+  /** The work on it, once that has begun. It gives the hash of a picture that was saved. */
+  run?: Promise<string | null>
 }
 
 export type Task = PageTask | LeafTask
 
-type PageArgs = Omit<PageTask, 'type' | 'recorded' | 'via'>
+type PageArgs = Omit<PageTask, 'type' | 'recorded' | 'via' | 'run'>
 
 /** Pages under one path that differ only in their query, e.g. an endless `?page=N`. */
 const QUERY_VARIANTS_PER_PATH = 25
@@ -43,6 +47,42 @@ export interface FrontierOptions {
   /** Records a URL the run leaves out, for `skipped` in run.json. */
   skip: (url: string, reason: string) => void
   log: (line: string) => void
+}
+
+/** First in, first out. Taking from the front of a long array would move all of the rest. */
+class Fifo<T> {
+  private items: T[] = []
+  private taken = 0
+
+  get first(): T | undefined {
+    return this.items[this.taken]
+  }
+
+  push(item: T): void {
+    this.items.push(item)
+  }
+
+  shift(): T | undefined {
+    const item = this.first
+    if (item === undefined) return undefined
+    this.taken++
+    // Dropped only when they are half of the array, so each item is moved about once.
+    if (this.taken * 2 >= this.items.length) {
+      this.items = this.items.slice(this.taken)
+      this.taken = 0
+    }
+    return item
+  }
+
+  some(test: (item: T) => boolean): boolean {
+    return this.items.slice(this.taken).some(test)
+  }
+}
+
+/** A task and its place in the order all tasks were queued in. */
+interface Queued {
+  order: number
+  task: Task
 }
 
 /** URLs compared by address, so two spellings of one address are one entry. */
@@ -64,7 +104,11 @@ class AddressSet {
  */
 export class Frontier {
   private options: FrontierOptions
-  private queue: Task[] = []
+  // Apart, so that the next task is at the front of one of two queues, however many wait.
+  private leaves = new Fifo<Queued>()
+  private pagesAt: Fifo<Queued>[] = []
+  private added = 0
+  private takenOut = 0
   // Pages queued or running at each depth. The next depth waits until these are done.
   private openPages: number[] = []
   private seen = new AddressSet()
@@ -79,7 +123,7 @@ export class Frontier {
   private cappedPaths = new Set<string>()
   private pagesAccepted = 0
   // URLs refused for --max-pages, waiting for a slot a page task gives back.
-  private deferred: PageArgs[] = []
+  private deferred = new Fifo<PageArgs>()
   // The run's leaf budget. A queued leaf holds a slot until its fetch ends; a save is counted
   // when it is admitted, before its write, so concurrent saves cannot pass either limit.
   private leafSlots = 0
@@ -100,8 +144,22 @@ export class Frontier {
    */
   next(): Task | undefined {
     const depth = this.openPages.findIndex((count) => count > 0)
-    const index = this.queue.findIndex((task) => task.type === 'leaf' || task.depth <= depth)
-    return index === -1 ? undefined : this.queue.splice(index, 1)[0]
+    const pages = this.pagesAt[depth]
+    const page = pages?.first
+    const leaf = this.leaves.first
+    const queue = page && !(leaf && leaf.order < page.order) ? pages : this.leaves
+    const next = queue?.shift()
+    if (next) this.takenOut++
+    return next?.task
+  }
+
+  private queueTask(task: Task): void {
+    let queue = this.leaves
+    if (task.type === 'page') {
+      queue = this.pagesAt[task.depth] ?? new Fifo<Queued>()
+      this.pagesAt[task.depth] = queue
+    }
+    queue.push({ order: this.added++, task })
   }
 
   /**
@@ -115,7 +173,7 @@ export class Frontier {
 
   /** Tasks queued and not yet taken. */
   get queued(): number {
-    return this.queue.length
+    return this.added - this.takenOut
   }
 
   /** Whether a page was left out for want of a --max-pages slot. */
@@ -167,7 +225,7 @@ export class Frontier {
     }
     this.pagesAccepted++
     this.openPages[page.depth] = (this.openPages[page.depth] ?? 0) + 1
-    this.queue.push({ type: 'page', ...page })
+    this.queueTask({ type: 'page', ...page })
   }
 
   /** A page task ended without a row in pages.jsonl, so its slot goes to a waiting page. */
@@ -180,7 +238,8 @@ export class Frontier {
     }
   }
 
-  enqueueLeaf(url: string, kind: LeafKind, context: LeafContext): void {
+  /** Queues an image or file, and gives its task unless it is known already or refused. */
+  enqueueLeaf(url: string, kind: LeafKind, context: LeafContext): LeafTask | undefined {
     if (this.seen.has(url) || this.options.exclude.has(kind)) return
     this.seen.add(url)
     // Past the budget a leaf is not fetched at all. A slot a failed leaf gives back is reused.
@@ -193,7 +252,24 @@ export class Frontier {
       return
     }
     this.leafSlots++
-    this.queue.push({ type: 'leaf', url, kind, context })
+    const task: LeafTask = { type: 'leaf', url, kind, context }
+    this.queueTask(task)
+    return task
+  }
+
+  /** Takes a slot to ask for a picture that is not queued; `leafFetched` gives it back. */
+  reserveLeaf(url: string): boolean {
+    const full = this.budgetFull || this.leavesSaved + this.leafSlots >= this.options.maxFiles
+    if (full || this.seen.has(url) || this.options.exclude.has('images')) return false
+    this.leafSlots++
+    return true
+  }
+
+  /** A link, image or file this run would take, but for a rule of its own. Recorded once. */
+  leaveOut(url: string, kind: Kind, reason: string): void {
+    if (this.seen.has(url) || (kind !== 'page' && this.options.exclude.has(kind))) return
+    this.seen.add(url)
+    this.options.skip(url, reason)
   }
 
   /** A link this run would take, but for the site's rel="nofollow" on it. */

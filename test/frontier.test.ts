@@ -67,6 +67,44 @@ describe('Frontier', () => {
     expect(skipped).toEqual([])
   })
 
+  it('gives files and pages in the order they were queued, at every depth', () => {
+    const { f } = frontier()
+    const file = (path: string) => f.enqueueLeaf(`${A}${path}`, 'files', { page: `${A}/` })
+    const take = () => {
+      const task = f.next()
+      return { task: task as PageTask, path: task?.url.slice(A.length) }
+    }
+    f.enqueuePage(`${A}/`, 0, null, `${A}/`)
+    f.enqueuePage(`${A}/start`, 0, null, `${A}/start`)
+    const first = take()
+    file('/a.pdf')
+    const second = take()
+    expect([first.path, second.path]).toEqual(['/', '/start'])
+    link(f, '/one')
+    file('/b.pdf')
+    link(f, '/two')
+    file('/c.pdf')
+    f.pageDone(first.task)
+    f.pageDone(second.task)
+    expect(take().path).toBe('/a.pdf')
+    const one = take()
+    expect(one.path).toBe('/one')
+    file('/d.pdf')
+    f.enqueuePage(`${A}/deep`, 2, `${A}/one`, `${A}/`)
+    file('/e.pdf')
+    expect(take().path).toBe('/b.pdf')
+    const two = take()
+    expect(two.path).toBe('/two')
+    f.pageDone(one.task)
+    f.pageDone(two.task)
+    expect([take(), take(), take(), take()].map(({ path }) => path)).toEqual([
+      '/c.pdf',
+      '/d.pdf',
+      '/deep',
+      '/e.pdf',
+    ])
+  })
+
   it('holds a page until every page nearer to the start is done, but no image or file', () => {
     const { f } = frontier()
     f.enqueuePage(`${A}/`, 0, null, `${A}/`)

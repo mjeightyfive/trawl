@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto'
+import { COULD_ACT } from './acts.ts'
+import { hashOf, type PageLook, samePictures } from './copies.ts'
 import type { CrawlOptions } from './crawl.ts'
 import { looksLikeAppShell } from './detect.ts'
 import { extractDocument } from './extract/document.ts'
@@ -17,7 +18,7 @@ import { blankRecord, toPageRecord } from './record.ts'
 import { NO_CHROME, type Screenshot } from './renderer.ts'
 import type { RunReport } from './report.ts'
 import type { Extracted, Kind, LeafKind, Via } from './types.ts'
-import { hostOf, inScope, kindOfContentType, kindOfUrl, normalizeUrl } from './url.ts'
+import { addressKey, hostOf, inScope, kindOfContentType, kindOfUrl, normalizeUrl } from './url.ts'
 
 /** Types that say nothing about what a file is, so the link's extension decides. */
 const GENERIC_TYPES = new Set(['', 'text/plain', 'application/octet-stream', 'binary/octet-stream'])
@@ -27,6 +28,9 @@ const leafKind = (contentType: string, linked: LeafKind) => {
   return GENERIC_TYPES.has(type) ? linked : kindOfContentType(contentType)
 }
 
+/** Why a redirect to `to` is refused, or null. `asked` also has the parts that `to` leaves out. */
+type Refuse = (to: string, asked: string) => string | null
+
 /** What the pipeline works with. `crawl()` builds one of each per run. */
 export interface PipelineContext {
   options: CrawlOptions
@@ -35,8 +39,10 @@ export interface PipelineContext {
   renderMemory: RenderMemory
   frontier: Frontier
   report: RunReport
-  /** Whether a URL matches --skip, a profile's own patterns included. */
+  /** Whether a URL matches the author's own --skip. */
   skip: (url: string) => boolean
+  /** Whether opening a URL could act as the author. Always false without a profile. */
+  acts: (url: string) => boolean
   /** Why the run's profile is not for this URL, or null when it is or there is none. */
   outsideProfile: (url: string) => string | null
 }
@@ -46,7 +52,16 @@ export interface PipelineContext {
  * written, and its links and images queued; a leaf is fetched and saved within the budget.
  */
 export function pagePipeline(context: PipelineContext) {
-  const { options, fetcher, output, renderMemory, frontier, report, skip, outsideProfile } = context
+  const { options, fetcher, output, renderMemory, frontier, report, skip, acts, outsideProfile } =
+    context
+
+  /** Pages written, by each address they go by together with their text. */
+  const writtenAs = new Map<string, PageLook[]>()
+  /** Every image and file that was queued. */
+  const leaves = new Map<string, LeafTask>()
+  /** Pictures asked for to compare pages: the hash of each, and its answer until that is used. */
+  const hashes = new Map<string, Promise<string | null>>()
+  const held = new Map<string, Promise<FetchOutcome>>()
 
   let chromeMissed = false
   /** What the screen says of an error: one line, and what to do about a missing Chrome only once. */
@@ -66,13 +81,13 @@ export function pagePipeline(context: PipelineContext) {
    */
   const follow = async <T extends FetchOutcome | RenderOutcome>(
     url: string,
-    refused: (to: string) => string | null,
-    ask: (redirect: (to: string) => string | null) => Promise<T>,
+    refused: Refuse,
+    ask: (redirect: Refuse) => Promise<T>,
   ): Promise<T> => {
     const steps: string[] = []
-    const outcome = await ask((to) => {
+    const outcome = await ask((to, asked) => {
       steps.push(to)
-      return refused(to)
+      return refused(to, asked)
     })
     const got: FetchOutcome | RenderOutcome = outcome
     if (got.type === 'ok') {
@@ -83,6 +98,12 @@ export function pagePipeline(context: PipelineContext) {
     }
     for (const step of steps) frontier.noteReached(step)
     return outcome
+  }
+
+  /** Why a link, image or file may not lead to `to`. `asked` is what Chrome would open for it. */
+  const skippedStep: Refuse = (to, asked) => {
+    if (skip(to)) return `redirected to skipped ${to}`
+    return acts(asked) ? `redirected to skipped ${asked}: ${COULD_ACT}` : null
   }
 
   const fail = async (task: PageTask, status: number, error: string) => {
@@ -117,7 +138,8 @@ export function pagePipeline(context: PipelineContext) {
   const landing = (task: PageTask, finalUrl: string): { skip: string } | { seed: string } => {
     const { seed } = task
     if (finalUrl === task.url) return { seed }
-    if (task.depth > 0 && skip(finalUrl)) return { skip: `redirected to skipped ${finalUrl}` }
+    const skipped = task.depth > 0 ? skippedStep(finalUrl, finalUrl) : null
+    if (skipped) return { skip: skipped }
     if (inScope(finalUrl, seed, options.scope)) {
       const addedSlash = new URL(finalUrl).pathname === `${new URL(task.url).pathname}/`
       return { seed: task.depth === 0 && addedSlash ? finalUrl : seed }
@@ -193,43 +215,86 @@ export function pagePipeline(context: PipelineContext) {
   }
 
   /** Why a page may not be followed to `to`. Start pages are never matched, so neither are theirs. */
-  const refusedStep = (task: PageTask) => (to: string) => {
-    if (task.depth === 0) return null
-    return skip(to) ? `redirected to skipped ${to}` : options.browser ? outsideProfile(to) : null
-  }
+  const refusedStep =
+    (task: PageTask): Refuse =>
+    (to, asked) => {
+      if (task.depth === 0) return null
+      return skippedStep(to, asked) ?? (options.browser ? outsideProfile(to) : null)
+    }
 
   const excluded = (contentType: string) => {
     const kind = kindOfContentType(contentType)
     return kind !== 'page' && options.exclude.has(kind)
   }
 
-  async function runLeaf(task: LeafTask) {
+  const queueLeaf = (url: string, kind: LeafKind, context: LeafContext) => {
+    const task = frontier.enqueueLeaf(url, kind, context)
+    if (task) leaves.set(addressKey(url), task)
+  }
+
+  /** Runs an image or file once, whether the queue or a comparison comes to it first. */
+  const runLeafOnce = (task: LeafTask) => {
+    task.run ??= runLeaf(task)
+    return task.run
+  }
+
+  /** The hash of a picture's bytes, or null when the run may not have them or did not get them. */
+  const pictureHash = async (src: string): Promise<string | null> => {
+    const key = addressKey(src)
+    const leaf = leaves.get(key)
+    if (leaf) return runLeafOnce(leaf)
+    const known = hashes.get(key)
+    if (known) return known
+    if (skip(src) || acts(src) || !frontier.reserveLeaf(src)) return null
+    const answer = askLeaf(src, 'images').finally(() => frontier.leafFetched())
+    const hash = answer.then((got) => {
+      const usable = got.type === 'ok' && !got.response.aborted && got.response.status < 400
+      return usable ? hashOf(got.response.body) : null
+    })
+    held.set(key, answer)
+    hashes.set(key, hash)
+    return hash
+  }
+
+  /** Lets the bytes of a copy's picture go: a saved file has the same. */
+  const noteSame = (src: string, as: string) => {
+    const same: FetchOutcome = { type: 'skipped', reason: `the same picture as ${as}` }
+    if (held.has(addressKey(src))) held.set(addressKey(src), Promise.resolve(same))
+  }
+
+  const askLeaf = (url: string, linked: LeafKind) => {
+    // In a browser run the download rides Chrome too; with --http it goes over HTTP.
+    const fetchLeaf = options.browser ? fetcher.download.bind(fetcher) : fetcher.get.bind(fetcher)
+    return follow(url, skippedStep, (redirect) =>
+      fetchLeaf(url, {
+        maxBytes: options.maxFileBytes,
+        shouldAbort: (contentType) => {
+          const kind = leafKind(contentType, linked)
+          return kind === 'page' || options.exclude.has(kind)
+        },
+        redirect,
+      }),
+    )
+  }
+
+  async function runLeaf(task: LeafTask): Promise<string | null> {
+    const answer = held.get(addressKey(task.url))
+    held.delete(addressKey(task.url))
     let outcome: FetchOutcome
     try {
       // Leaves queued before --max-bytes filled up are not fetched once it has.
       if (frontier.bytesFull) {
         frontier.refuseLeaf(task.url, '--max-bytes')
-        return
+        return null
       }
-      // In a browser run the download rides Chrome too; with --http it goes over HTTP.
-      const fetchLeaf = options.browser ? fetcher.download.bind(fetcher) : fetcher.get.bind(fetcher)
-      const refused = (to: string) => (skip(to) ? `redirected to skipped ${to}` : null)
-      outcome = await follow(task.url, refused, (redirect) =>
-        fetchLeaf(task.url, {
-          maxBytes: options.maxFileBytes,
-          shouldAbort: (contentType) => {
-            const kind = leafKind(contentType, task.kind)
-            return kind === 'page' || options.exclude.has(kind)
-          },
-          redirect,
-        }),
-      )
+      outcome = await (answer ?? askLeaf(task.url, task.kind))
     } finally {
       frontier.leafFetched()
     }
     if (outcome.type !== 'ok') {
       report.skip(task.url, outcomeReason(outcome))
-      return
+      // The same picture as another has a known hash, and later pages are compared with it.
+      return (await hashes.get(addressKey(task.url))) ?? null
     }
     const response = outcome.response
     if (response.aborted || response.status >= 400) {
@@ -239,10 +304,12 @@ export function pagePipeline(context: PipelineContext) {
           ? `excluded ${leafKind(response.contentType, task.kind)}`
           : `HTTP ${response.status}`,
       )
-      return
+      return null
     }
-    const kind = leafKind(response.contentType, task.kind)
-    await saveLeaf(kind === 'page' ? task.kind : kind, response, task.context)
+    const type = leafKind(response.contentType, task.kind)
+    const kind = type === 'page' ? task.kind : type
+    const saved = await saveLeaf(kind, response, task.context)
+    return saved && kind === 'images' ? hashOf(response.body) : null
   }
 
   async function runPage(task: PageTask) {
@@ -382,27 +449,43 @@ export function pagePipeline(context: PipelineContext) {
     // A redirect can lead back to a page this run already wrote. An address or same-host
     // rel=canonical shared with a written page makes a duplicate only when the text and pictures
     // match too: the pages of a gallery can differ in nothing but their pictures. A site that puts a
-    // session number in every path would then give new pages without end, so a picture in the page's
-    // own folder or below it also matches by the rest of its address. A picture outside that folder,
-    // or one with a new number in its own address, does not: --max-pages ends such a crawl.
+    // session number in every path gives its pictures new addresses too, so their bytes decide.
+    // Where those cannot be had, a picture in the page's own folder or below it matches by the rest
+    // of its address. Pages that share no address, because they name no main one, are not compared:
+    // --max-pages ends such a crawl.
     const canonical = extracted.canonical
-    const folder = new URL('.', finalUrl).href
     const pictures = extracted.images.map((image) => image.src)
-    const besidePage = pictures.map((src) =>
-      src.startsWith(folder) ? src.slice(folder.length) : src,
-    )
-    const contentHashes = [pictures, besidePage].map((addresses) =>
-      createHash('sha256')
-        .update(JSON.stringify([extracted.text, addresses]))
-        .digest('hex'),
-    )
+    const contentHash = hashOf(JSON.stringify([extracted.text, pictures]))
     const ownCanonical = canonical && hostOf(canonical) === hostOf(finalUrl) ? canonical : ''
     const keys = [task.url, finalUrl, ownCanonical].filter(Boolean)
-    if (contentHashes.some((hash) => frontier.isDuplicate(finalUrl, keys, hash))) {
-      report.skip(task.url, 'duplicate of a page already written')
-      return
+    const page: PageLook = { task, finalUrl, pictures }
+    const textHash = hashOf(extracted.text)
+    const names = [...new Set(keys.map((key) => `${addressKey(key)} ${textHash}`))]
+    const compared = new Set<PageLook>()
+    // Other pages may be written during a comparison. So the last round finds none that is new,
+    // waits for nothing, and marks this page before any other can go on.
+    for (let before = -1; before < compared.size; ) {
+      before = compared.size
+      let copy = frontier.isDuplicate(finalUrl, keys, contentHash)
+      for (const old of names.flatMap((name) => writtenAs.get(name) ?? [])) {
+        if (copy) break
+        if (compared.has(old)) continue
+        compared.add(old)
+        copy = await samePictures(old, page, pictureHash, noteSame)
+      }
+      if (copy) {
+        // A stop can end a comparison too early to tell.
+        const unsure = compared.size > 0 && options.signal?.aborted
+        report.skip(task.url, unsure ? 'interrupted' : 'duplicate of a page already written')
+        return
+      }
     }
-    for (const hash of contentHashes) frontier.markWritten(task.url, finalUrl, keys, hash)
+    frontier.markWritten(task.url, finalUrl, keys, contentHash)
+    for (const name of names) {
+      const same = writtenAs.get(name)
+      if (same) same.push(page)
+      else writtenAs.set(name, [page])
+    }
     task.recorded = true
 
     const tables = output.addTables(finalUrl, extracted.tables)
@@ -418,7 +501,11 @@ export function pagePipeline(context: PipelineContext) {
 
     for (const image of extracted.images) {
       if (skip(image.src)) continue
-      frontier.enqueueLeaf(image.src, 'images', {
+      if (acts(image.src)) {
+        frontier.leaveOut(image.src, 'images', COULD_ACT)
+        continue
+      }
+      queueLeaf(image.src, 'images', {
         page: finalUrl,
         alt: image.alt,
         title: image.title,
@@ -427,25 +514,34 @@ export function pagePipeline(context: PipelineContext) {
         context: image.context,
       })
     }
+    // Pictures that a comparison asked for are saved now, so that their bytes do not pile up. An
+    // error is reported when the queue comes to them.
+    for (const src of pictures) {
+      if (held.has(addressKey(src))) await pictureHash(src).catch(() => null)
+      held.delete(addressKey(src))
+    }
 
     if (task.depth >= options.level) return
     for (const link of extracted.links) {
       if (skip(link.url)) continue
       const kind = kindOfUrl(link.url)
       if (kind === 'page' && !inScope(link.url, seed, options.scope)) continue
-      if (link.nofollow) {
+      if (acts(link.url)) {
+        frontier.leaveOut(link.url, kind, COULD_ACT)
+      } else if (link.nofollow) {
         if (kind === 'page' || !options.exclude.has(kind)) frontier.noteNofollow(link.url)
       } else if (kind === 'page') {
         frontier.enqueuePage(link.url, task.depth + 1, finalUrl, seed)
       } else {
-        frontier.enqueueLeaf(link.url, kind, { page: finalUrl, linkText: link.text })
+        queueLeaf(link.url, kind, { page: finalUrl, linkText: link.text })
       }
     }
   }
 
   async function runTask(task: Task) {
-    if (task.type === 'page') await runPage(task)
-    else await runLeaf(task)
+    if (task.type === 'page') task.run = runPage(task)
+    else runLeafOnce(task)
+    await task.run
   }
 
   /** An error thrown inside a task: a page gets a failed row, a leaf an entry in failures. */

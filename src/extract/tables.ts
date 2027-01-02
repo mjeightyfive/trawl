@@ -44,61 +44,90 @@ function rowSpan(cell: Element): number {
   return value > 0 ? value : 1
 }
 
-/** Lay a table out as a grid, repeating values that span rows or columns. */
+/** Neighbouring columns of one row that show the same cell, up to but not including `end`. */
+interface Run {
+  start: number
+  end: number
+  text: string
+}
+
+/** A run that a rowspan repeats in the next `left` rows. */
+interface Carried extends Run {
+  left: number
+}
+
+/**
+ * Lay a table out as a grid, repeating values that span rows or columns. Wide cells are kept as
+ * runs until the end, because most of the columns they cover are dropped there.
+ */
 function grid(table: Element): { cells: string[][]; headerRows: number } {
   const rows = rowsOf(table)
-  const cells: string[][] = []
-  const carried = new Map<number, { text: string; left: number }>()
+  const laid: Run[][] = []
   const started = new Set<number>()
+  /** In column order, and no two overlap. */
+  let carried: Carried[] = []
   let part: Element | null = null
 
   for (const row of rows) {
     // A rowspan ends with its thead, tbody or tfoot.
-    if (row.parentElement !== part) carried.clear()
+    if (row.parentElement !== part) carried = []
     part = row.parentElement
-    const out: string[] = []
+    const out: Run[] = []
+    const below: Carried[] = []
     let column = 0
+    let at = 0
+    /** Shows the next carried run in this row. */
+    const show = (carry: Carried) => {
+      out.push(carry)
+      if (carry.left > 1) below.push({ ...carry, left: carry.left - 1 })
+      column = carry.end
+      at++
+    }
     const take = () => {
-      while (carried.has(column)) {
-        const carry = carried.get(column)
-        if (!carry) break
-        out[column] = carry.text
-        carry.left--
-        if (carry.left === 0) carried.delete(column)
-        column++
-      }
+      for (let carry = carried[at]; carry?.start === column; carry = carried[at]) show(carry)
     }
     for (const cell of cellsOf(row)) {
       take()
       const text = visibleText(cell)
-      const colspan = columnSpan(cell)
       const rowspan = rowSpan(cell)
-      started.add(column)
-      for (let i = 0; i < colspan; i++) {
-        out[column] = text
-        if (rowspan > 1) carried.set(column, { text, left: rowspan - 1 })
-        column++
+      const start = column
+      const end = start + columnSpan(cell)
+      started.add(start)
+      out.push({ start, end, text })
+      if (rowspan > 1) below.push({ start, end, text, left: rowspan - 1 })
+      // A wide cell can cover columns carried from above. One that ends in this row only hides
+      // them, and they go on below it.
+      for (let carry = carried[at]; carry && carry.start < end; carry = carried[at]) {
+        if (rowspan === 1) below.push({ ...carry, end: Math.min(carry.end, end) })
+        if (carry.end > end) {
+          carried[at] = { ...carry, start: end }
+          break
+        }
+        at++
       }
+      column = end
     }
-    take()
     // A short row still holds the cells spanned down into it from above.
-    for (const col of [...carried.keys()].sort((a, b) => a - b)) {
-      const carry = carried.get(col)
-      if (!carry || col < column) continue
-      out[col] = carry.text
-      carry.left--
-      if (carry.left === 0) carried.delete(col)
-    }
-    cells.push(Array.from(out, (value) => value ?? ''))
+    for (let carry = carried[at]; carry; carry = carried[at]) show(carry)
+    laid.push(out)
+    carried = below
   }
 
+  // A column in which no cell starts only repeats its neighbour, as `colspan="100%"` does.
+  const columns = [...started].sort((a, b) => a - b)
+  const cells = laid.map((runs) => {
+    const values: string[] = []
+    for (const { start, end, text } of runs) {
+      for (let column = columns[values.length]; column !== undefined && column < end; ) {
+        values.push(column < start ? '' : text)
+        column = columns[values.length]
+      }
+    }
+    return values
+  })
   const headers = headerRowsOf(table)
   const firstBodyRow = rows.findIndex((row) => !headers.has(row))
-  return {
-    // A column in which no cell starts only repeats its neighbour, as `colspan="100%"` does.
-    cells: cells.map((row) => row.filter((_, column) => started.has(column))),
-    headerRows: firstBodyRow === -1 ? rows.length : firstBodyRow,
-  }
+  return { cells, headerRows: firstBodyRow === -1 ? rows.length : firstBodyRow }
 }
 
 const UI_BUTTON_LABEL = /^(?:hide entries|show entries|show notes|hide notes|copy link|help)$/i

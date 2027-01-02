@@ -7,7 +7,7 @@ export interface RunEnd {
   version: string
   /** The start pages, normalised. */
   seeds: string[]
-  /** The --skip patterns the run applied, a profile's own included. */
+  /** The --skip patterns the run applied, and with a profile its built-in rule in words. */
   skip: string[]
   capped: boolean
   leafCapped: LeafLimit | null

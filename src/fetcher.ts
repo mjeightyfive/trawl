@@ -111,12 +111,12 @@ interface RequestOptions {
   revalidate?: boolean
   shouldAbort?: (contentType: string) => boolean
   /** Why a redirect to this URL must not be followed, or null to follow it. */
-  redirect?: (url: string) => string | null
+  redirect?: (url: string, asked: string) => string | null
 }
 
 interface DownloadOptions extends BytesOptions {
   /** Why a redirect to this URL must not be followed, or null to follow it. */
-  redirect?: (url: string) => string | null
+  redirect?: (url: string, asked: string) => string | null
   /** The file is robots.txt itself: no robots.txt is asked first, and no cache is used. */
   robots?: boolean
 }
@@ -127,7 +127,7 @@ const UNREAD: BytesOptions = { maxBytes: 0, shouldAbort: () => true }
 interface PageOptions extends RenderOptions {
   maxBytes: number
   /** Why a step to this URL must not be taken, or null to take it. */
-  redirect?: (url: string) => string | null
+  redirect?: (url: string, asked: string) => string | null
 }
 
 function message(error: unknown): string {
@@ -289,7 +289,7 @@ export class Fetcher {
     options: {
       maxBytes: ByteLimit
       shouldAbort?: (contentType: string) => boolean
-      redirect?: (url: string) => string | null
+      redirect?: (url: string, asked: string) => string | null
     },
   ): Promise<FetchOutcome> {
     return this.request(url, { ...options, checkRobots: true })
@@ -302,7 +302,7 @@ export class Fetcher {
    */
   async download(
     url: string,
-    options: BytesOptions & { redirect?: (url: string) => string | null },
+    options: BytesOptions & { redirect?: (url: string, asked: string) => string | null },
   ): Promise<FetchOutcome> {
     return this.downloadSteps(url, options)
   }
@@ -334,7 +334,7 @@ export class Fetcher {
           status: null,
         }
       }
-      const refusal = options.redirect?.(next.url) ?? null
+      const refusal = options.redirect?.(next.url, next.asked) ?? null
       if (refusal) return { type: 'skipped', reason: refusal }
       step = next
     }
@@ -369,7 +369,7 @@ export class Fetcher {
     // which was asked without the sign-in, so a run with a profile uses no redirected entry.
     if (hit && (hit.finalUrl === url || !this.options.signedIn)) {
       if (hit.finalUrl !== url) {
-        const reason = options.redirect?.(hit.finalUrl) ?? null
+        const reason = options.redirect?.(hit.finalUrl, hit.finalUrl) ?? null
         if (reason) return { type: 'skipped', reason }
         const landing = await this.refusal(hit.finalUrl, true, true)
         if (landing) return landing
@@ -484,7 +484,7 @@ export class Fetcher {
           status: null,
         }
       }
-      const refusal = options.redirect?.(next.url) ?? null
+      const refusal = options.redirect?.(next.url, next.asked) ?? null
       if (refusal) return { type: 'skipped', reason: refusal }
       step = next
     }
@@ -567,7 +567,7 @@ export class Fetcher {
     // served only while the caller and robots.txt still allow the URL it landed on.
     if (hit) {
       if (hit.finalUrl !== url) {
-        const reason = options.redirect?.(hit.finalUrl) ?? null
+        const reason = options.redirect?.(hit.finalUrl, hit.finalUrl) ?? null
         if (reason) return { type: 'skipped', reason }
         const landing = await this.refusal(hit.finalUrl, options.checkRobots)
         if (landing) return landing
@@ -643,7 +643,7 @@ export class Fetcher {
         }
         const next = redirects < MAX_REDIRECTS ? stepTo(redirect, step.asked) : null
         if (next) {
-          const refusal = options.redirect?.(next.url) ?? null
+          const refusal = options.redirect?.(next.url, next.asked) ?? null
           if (refusal) return { type: 'skipped', reason: refusal }
           step = next
           continue
